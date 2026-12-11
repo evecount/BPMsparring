@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BPMsparring — Your Music Workout</title><style>
+body{margin:0;font-family:system-ui;background:#090b10;color:#f4f4f5}main{max-width:1100px;margin:auto;padding:20px}
+button,label.file{background:#e11d48;color:white;border:0;border-radius:10px;padding:11px 15px;cursor:pointer;font-weight:650}
+button.secondary{background:#27272a}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:12px 0}
+#stage{position:relative;aspect-ratio:16/9;background:#18181b;border-radius:18px;overflow:hidden}
+video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}video{transform:scaleX(-1);opacity:.72}
+.card{background:#18181b;padding:14px;border-radius:12px}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.big{font-size:30px;font-weight:800}#status{white-space:pre-wrap;color:#fda4af}small{color:#a1a1aa}
+</style></head><body><main>
+<h1>BPMsparring: your music, your workout</h1>
+<p>Play music anywhere, share that tab/screen audio, and punch the targets that land on its beat. Camera and audio are processed only in this browser; nothing is uploaded or recorded.</p>
+<div class="row"><button id="camera">1. Start camera</button><button id="system">2. Share tab / system audio</button>
+<button id="mic" class="secondary">Use microphone instead</button><label class="file">Use an audio file <input id="file" type="file" accept="audio/*" hidden></label>
+<label><input id="low" type="checkbox"> Low-impact / seated</label><button id="stop" class="secondary">Stop</button></div>
+<p><small><b>Chrome:</b> choose the tab playing music and tick <b>“Also share tab audio”</b>. Whole-system audio depends on OS/browser (often available on Windows/ChromeOS screen share, commonly not macOS); tab audio is the reliable route. Microphone and file are fallbacks. Clear space around you, keep movements pain-free, stop if dizzy, and never punch toward the screen.</small></p>
+<p id="status" role="status">Ready.</p>
+<div class="stats"><div class="card">BPM<div class="big" id="bpm">—</div></div><div class="card">Energy<div class="big" id="energy">—</div></div><div class="card">Score<div class="big" id="score">0</div></div><div class="card">Cue<div class="big" id="cue">—</div></div></div>
+<div id="stage"><video id="video" playsinline muted></video><canvas id="canvas" width="1280" height="720"></canvas></div>
+<p><small>No camera? Move the mouse over a target to test scoring. Build stamp: system-audio-v1 · 2026-12-11</small></p>
+</main><script type="module" src="./app.js"></script></body></html>
