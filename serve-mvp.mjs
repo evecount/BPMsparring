@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.join(__dirname, 'mvp');
 const PORT = Number(process.env.PORT || 8765);
 const HOST = process.env.HOST || '127.0.0.1';
 
@@ -23,8 +24,8 @@ const server = http.createServer(async (req, res) => {
     let relPath = decodeURIComponent(reqUrl.pathname);
     if (relPath === '/') relPath = '/index.html';
 
-    const resolved = path.resolve(__dirname, '.' + relPath);
-    if (!resolved.startsWith(__dirname)) {
+    const resolved = path.resolve(ROOT_DIR, '.' + relPath);
+    if (!resolved.startsWith(ROOT_DIR)) {
       res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Forbidden');
       return;

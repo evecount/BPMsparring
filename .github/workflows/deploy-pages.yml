@@ -28,13 +28,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Stage pure static mvp artifact
+        run: |
+          rm -rf _pages_dist
+          cp -r mvp _pages_dist
+          rm -f _pages_dist/serve.mjs
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
       - name: Upload mvp artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: './mvp'
+          path: './_pages_dist'
 
       - name: Deploy to GitHub Pages
         id: deployment

@@ -1,63 +1,108 @@
 import { INTENSITIES, PADS } from './config.js';
+import { aspectDist } from './coords.js';
 
-export const CALIBRATION_STORAGE_KEY = 'bpmsparring_calibration_v1';
+export const CALIBRATION_STORAGE_KEY = 'bpmsparring_calibration_v2';
 
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 
+export function isDeskLayout(profile, options = {}) {
+  const deskMode = options.deskMode || 'auto'; // 'auto' | 'desk' | 'standing'
+  if (deskMode === 'desk' || options.seated) return true;
+  if (deskMode === 'standing') return false;
+  return (profile.shoulderWidth ?? 0.22) >= 0.29;
+}
+
 /**
- * Pure helper to build a non-overlapping 6-pad ring inside the measured reach envelope.
- * Left pads (1, 3, 5) sit strictly left of center; Right pads (2, 4, 6) sit right of center.
- * Center stays empty for the score/streak readout and to prevent resting-guard false hits.
+ * Build a non-overlapping 6-pad ring spread clear of the player's face & chest.
+ * Automatically switches between wide edge-spread Desk layout (close to laptop)
+ * and reach-scaled Standing layout (2m back), and supports real One-Arm mode.
  */
 export function buildPadLayout(profile, options = {}) {
   const intensity = INTENSITIES[options.intensity || 'normal'] || INTENSITIES.normal;
   const seated = Boolean(options.seated);
   const oneArm = options.oneArm || 'off'; // 'off' | 'left' | 'right'
+  const aspect = Math.max(0.5, options.aspect || 16 / 9);
+  const desk = isDeskLayout(profile, options);
 
-  const cx = clamp(profile.shoulderCenter?.x ?? 0.5, 0.25, 0.75);
-  const cy = clamp(profile.shoulderCenter?.y ?? 0.45, 0.25, 0.65);
-  const sw = clamp(profile.shoulderWidth ?? 0.22, 0.10, 0.42);
+  const cx = clamp(profile.shoulderCenter?.x ?? 0.5, 0.28, 0.72);
+  const cy = clamp(profile.shoulderCenter?.y ?? (desk ? 0.54 : 0.44), 0.25, 0.66);
+  const sw = clamp(profile.shoulderWidth ?? (desk ? 0.34 : 0.22), 0.11, 0.45);
 
-  const envScale = intensity.envelopeScale;
-  const reachLeft = clamp((profile.reach?.left ?? sw * 1.15) * envScale, sw * 0.68, 0.40);
-  const reachRight = clamp((profile.reach?.right ?? sw * 1.15) * envScale, sw * 0.68, 0.40);
-  const reachUp = clamp((profile.reach?.up ?? sw * 0.80) * envScale, sw * 0.45, 0.30);
-  const reachDown = seated
-    ? clamp((profile.reach?.down ?? sw * 0.42) * envScale * 0.65, sw * 0.24, 0.16)
-    : clamp((profile.reach?.down ?? sw * 0.72) * envScale, sw * 0.40, 0.28);
+  let rawCoords;
+  let radius;
 
-  const armNarrow = oneArm === 'off' ? 1.0 : 0.82;
-  const sideInnerL = Math.max(sw * 0.44, reachLeft * 0.52) * armNarrow;
-  const sideOuterL = Math.max(sw * 0.78, reachLeft * 0.96) * armNarrow;
-  const sideInnerR = Math.max(sw * 0.44, reachRight * 0.52) * armNarrow;
-  const sideOuterR = Math.max(sw * 0.78, reachRight * 0.96) * armNarrow;
+  if (desk) {
+    // Desk / close-range layout: push pads cleanly out to left & right frame edges
+    // so the player's face and torso center remain completely unobstructed.
+    const leftEdgeInner = clamp(cx - Math.max(0.29, sw * 0.88), 0.14, 0.24);
+    const leftEdgeOuter = clamp(cx - Math.max(0.36, sw * 1.04), 0.11, 0.18);
+    const rightEdgeInner = clamp(cx + Math.max(0.29, sw * 0.88), 0.76, 0.86);
+    const rightEdgeOuter = clamp(cx + Math.max(0.36, sw * 1.04), 0.82, 0.89);
 
-  const yHigh = clamp(cy - reachUp * 0.85, 0.12, 0.44);
-  const yMid = clamp(cy + (seated ? 0.01 : 0.03), 0.26, 0.62);
-  const yLow = seated
-    ? clamp(cy + reachDown * 0.72, yMid + 0.08, 0.72)
-    : clamp(cy + reachDown * 0.92, yMid + 0.11, 0.84);
+    const yHigh = 0.22;
+    const yMid = 0.49;
+    const yLow = 0.75;
 
-  const rawCoords = {
-    1: { x: cx - sideInnerL, y: yHigh },
-    2: { x: cx + sideInnerR, y: yHigh },
-    3: { x: cx - sideOuterL, y: yMid },
-    4: { x: cx + sideOuterR, y: yMid },
-    5: { x: cx - sideInnerL * 0.92, y: yLow },
-    6: { x: cx + sideInnerR * 0.92, y: yLow },
-  };
+    rawCoords = {
+      1: { x: leftEdgeInner, y: yHigh },
+      2: { x: rightEdgeInner, y: yHigh },
+      3: { x: leftEdgeOuter, y: yMid },
+      4: { x: rightEdgeOuter, y: yMid },
+      5: { x: leftEdgeInner, y: yLow },
+      6: { x: rightEdgeInner, y: yLow },
+    };
+    radius = clamp(0.068 * intensity.padRadiusScale, 0.048, 0.078);
+  } else {
+    // Standing 2m layout: reach-scaled + strict face keep-out zone
+    const envScale = intensity.envelopeScale;
+    const reachLeft = clamp((profile.reach?.left ?? sw * 1.35) * envScale, sw * 0.82, 0.42);
+    const reachRight = clamp((profile.reach?.right ?? sw * 1.35) * envScale, sw * 0.82, 0.42);
+    const reachUp = clamp((profile.reach?.up ?? sw * 0.9) * envScale, sw * 0.55, 0.32);
+    const reachDown = clamp((profile.reach?.down ?? sw * 0.8) * envScale, sw * 0.48, 0.30);
 
-  let radius = clamp(sw * 0.255 * intensity.padRadiusScale, 0.042, 0.088);
+    const faceKeepOut = Math.max(sw * 0.68, 0.17);
+    const sideInnerL = Math.max(faceKeepOut, reachLeft * 0.62);
+    const sideOuterL = Math.max(faceKeepOut + 0.08, reachLeft * 0.98);
+    const sideInnerR = Math.max(faceKeepOut, reachRight * 0.62);
+    const sideOuterR = Math.max(faceKeepOut + 0.08, reachRight * 0.98);
 
-  // Enforce a clear non-overlapping gap between every pair of pads
-  const minGap = 0.024;
+    const yHigh = clamp(cy - reachUp * 0.88, 0.16, 0.42);
+    const yMid = clamp(cy + 0.02, 0.30, 0.58);
+    const yLow = clamp(cy + reachDown * 0.92, yMid + 0.16, 0.80);
+
+    rawCoords = {
+      1: { x: cx - sideInnerL, y: yHigh },
+      2: { x: cx + sideInnerR, y: yHigh },
+      3: { x: cx - sideOuterL, y: yMid },
+      4: { x: cx + sideOuterR, y: yMid },
+      5: { x: cx - sideInnerL * 0.96, y: yLow },
+      6: { x: cx + sideInnerR * 0.96, y: yLow },
+    };
+    radius = clamp(sw * 0.255 * intensity.padRadiusScale, 0.045, 0.082);
+  }
+
+  // Clamp coordinates within screen-safe margins first, then enforce aspect-correct non-overlap
+  const ids = [1, 2, 3, 4, 5, 6];
+  const prelim = {};
+  for (const id of ids) {
+    const p = rawCoords[id];
+    const xPad = radius + 0.025;
+    const yPadTop = radius * aspect + 0.065;
+    const yPadBot = radius * aspect + 0.055;
+    prelim[id] = {
+      x: clamp(p.x, xPad, 1 - xPad),
+      y: clamp(p.y, yPadTop, 1 - yPadBot),
+    };
+  }
+
+  // Pairwise non-overlap in aspect-corrected width-normalized space (1:1 with drawn pixel circles)
+  const minGap = 0.028;
   let minDist = Infinity;
-  const ids = Object.keys(rawCoords);
   for (let i = 0; i < ids.length; i += 1) {
     for (let j = i + 1; j < ids.length; j += 1) {
-      const a = rawCoords[ids[i]];
-      const b = rawCoords[ids[j]];
-      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      const a = prelim[ids[i]];
+      const b = prelim[ids[j]];
+      const d = aspectDist(a.x, a.y, b.x, b.y, aspect);
       if (d < minDist) minDist = d;
     }
   }
@@ -67,16 +112,20 @@ export function buildPadLayout(profile, options = {}) {
   }
 
   const pads = {};
-  for (const idStr of ids) {
-    const id = Number(idStr);
+  for (const id of ids) {
     const meta = PADS[id];
-    const p = rawCoords[idStr];
+    const p = prelim[id];
+    const disabled =
+      (oneArm === 'left' && meta.side !== 'left') ||
+      (oneArm === 'right' && meta.side !== 'right');
     const assignedHand = oneArm === 'off' ? meta.hand : oneArm;
+
     pads[id] = {
       ...meta,
       expectedHand: assignedHand,
-      x: clamp(p.x, radius + 0.02, 1 - radius - 0.02),
-      y: clamp(p.y, radius + 0.05, 1 - radius - 0.03),
+      disabled,
+      x: clamp(p.x, radius + 0.025, 1 - radius - 0.025),
+      y: clamp(p.y, radius * aspect + 0.06, 1 - radius * aspect - 0.05),
       r: radius,
     };
   }
@@ -86,15 +135,15 @@ export function buildPadLayout(profile, options = {}) {
 
 export function computeDefaultProfile(seated = false, oneArm = 'off') {
   return {
-    shoulderCenter: { x: 0.5, y: seated ? 0.46 : 0.44 },
-    shoulderWidth: 0.22,
-    guardLeft: { x: 0.41, y: 0.48 },
-    guardRight: { x: 0.59, y: 0.48 },
+    shoulderCenter: { x: 0.5, y: seated ? 0.54 : 0.44 },
+    shoulderWidth: seated ? 0.33 : 0.22,
+    guardLeft: { x: 0.41, y: 0.5 },
+    guardRight: { x: 0.59, y: 0.5 },
     reach: {
-      left: 0.26,
-      right: 0.26,
-      up: 0.19,
-      down: seated ? 0.11 : 0.17,
+      left: 0.30,
+      right: 0.30,
+      up: 0.22,
+      down: seated ? 0.16 : 0.20,
     },
     seated,
     oneArm,
@@ -110,25 +159,27 @@ export class CalibrationManager {
     this.seated = false;
     this.oneArm = 'off';
     this.intensity = 'normal';
+    this.deskMode = 'auto';
+    this.aspect = 16 / 9;
 
     this.stepStartedAt = 0;
     this.steadyMs = 0;
     this.lastStepTickMs = 0;
 
-    // Collected samples during calibration
     this.guardSamples = [];
     this.reachIndex = 0;
     this.reachTargets = [];
-    this.reachMetrics = { left: 0.24, right: 0.24, up: 0.18, down: 0.16 };
+    this.reachMetrics = { left: 0.28, right: 0.28, up: 0.20, down: 0.18 };
     this.reachHoldStartMs = 0;
 
-    // Confirm stage: 6 pads, hit each once
     this.confirmPads = null;
     this.confirmIndex = 0;
     this.confirmOrder = [1, 2, 3, 4, 5, 6];
+    this.confirmPadStartMs = 0;
     this.lowLightWarning = false;
 
     this.liveCenter = { ...this.profile.shoulderCenter };
+    this.liveShoulderWidth = this.profile.shoulderWidth;
   }
 
   loadSavedProfile() {
@@ -147,6 +198,7 @@ export class CalibrationManager {
   saveProfile(profile) {
     this.profile = profile;
     this.liveCenter = { ...profile.shoulderCenter };
+    this.liveShoulderWidth = profile.shoulderWidth;
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(CALIBRATION_STORAGE_KEY, JSON.stringify(profile));
@@ -156,14 +208,19 @@ export class CalibrationManager {
     }
   }
 
-  hasSavedProfile() {
-    return Boolean(this.loadSavedProfile());
-  }
-
-  start({ seated = false, oneArm = 'off', intensity = 'normal' } = {}) {
+  start({
+    seated = false,
+    oneArm = 'off',
+    intensity = 'normal',
+    deskMode = 'auto',
+    aspect = 16 / 9,
+  } = {}) {
     this.seated = seated;
     this.oneArm = oneArm;
     this.intensity = intensity;
+    this.deskMode = deskMode;
+    this.aspect = aspect;
+
     this.step = 'FRAME';
     this.stepStartedAt = performance.now();
     this.lastStepTickMs = this.stepStartedAt;
@@ -173,20 +230,29 @@ export class CalibrationManager {
     this.reachHoldStartMs = 0;
     this.lowLightWarning = false;
     this.confirmIndex = 0;
-    this.confirmOrder = seated ? [1, 2, 3, 4] : [1, 2, 3, 4, 5, 6];
+    this.confirmOrder =
+      oneArm === 'left'
+        ? [1, 3, 5]
+        : oneArm === 'right'
+          ? [2, 4, 6]
+          : [1, 2, 3, 4, 5, 6];
   }
 
   _buildReachDots(center, sw) {
-    const dx = clamp(sw * 1.15, 0.16, 0.34);
-    const dyUp = clamp(sw * 0.78, 0.10, 0.24);
-    const dyDown = this.seated ? clamp(sw * 0.35, 0.05, 0.12) : clamp(sw * 0.68, 0.09, 0.22);
+    const desk = sw >= 0.29 || this.seated || this.deskMode === 'desk';
+    const dx = desk ? clamp(sw * 1.05, 0.28, 0.38) : clamp(sw * 1.25, 0.20, 0.36);
+    const dyUp = desk ? 0.24 : clamp(sw * 0.85, 0.14, 0.26);
+    const dyDown = desk ? 0.22 : clamp(sw * 0.75, 0.12, 0.24);
 
-    return [
-      { id: 'lh', label: 'Left High', hand: 'left', x: clamp(center.x - dx, 0.08, 0.45), y: clamp(center.y - dyUp, 0.10, 0.45) },
-      { id: 'rh', label: 'Right High', hand: 'right', x: clamp(center.x + dx, 0.55, 0.92), y: clamp(center.y - dyUp, 0.10, 0.45) },
-      { id: 'll', label: 'Left Low', hand: 'left', x: clamp(center.x - dx * 0.92, 0.08, 0.45), y: clamp(center.y + dyDown, 0.36, 0.85) },
-      { id: 'rl', label: 'Right Low', hand: 'right', x: clamp(center.x + dx * 0.92, 0.55, 0.92), y: clamp(center.y + dyDown, 0.36, 0.85) },
+    const dots = [
+      { id: 'lh', label: 'Left High', hand: 'left', x: clamp(center.x - dx, 0.10, 0.36), y: clamp(center.y - dyUp, 0.14, 0.42) },
+      { id: 'rh', label: 'Right High', hand: 'right', x: clamp(center.x + dx, 0.64, 0.90), y: clamp(center.y - dyUp, 0.14, 0.42) },
+      { id: 'll', label: 'Left Low', hand: 'left', x: clamp(center.x - dx * 0.95, 0.10, 0.36), y: clamp(center.y + dyDown, 0.46, 0.82) },
+      { id: 'rl', label: 'Right Low', hand: 'right', x: clamp(center.x + dx * 0.95, 0.64, 0.90), y: clamp(center.y + dyDown, 0.46, 0.82) },
     ];
+    if (this.oneArm === 'left') return dots.filter((d) => d.hand === 'left');
+    if (this.oneArm === 'right') return dots.filter((d) => d.hand === 'right');
+    return dots;
   }
 
   skipOrAcceptCurrentStep(nowMs = performance.now()) {
@@ -195,7 +261,6 @@ export class CalibrationManager {
     } else if (this.step === 'GUARD') {
       this._finishGuard(nowMs);
     } else if (this.step === 'REACH') {
-      this._recordReachSample(null);
       this._advanceReachDot(nowMs);
     } else if (this.step === 'CONFIRM') {
       this.step = 'DONE';
@@ -212,28 +277,28 @@ export class CalibrationManager {
 
   _finishGuard(nowMs) {
     let cx = 0.5;
-    let cy = this.seated ? 0.46 : 0.44;
-    let sw = 0.22;
-    let guardLeft = { x: 0.41, y: 0.48 };
-    let guardRight = { x: 0.59, y: 0.48 };
+    let cy = this.seated ? 0.54 : 0.45;
+    let sw = 0.24;
+    let guardLeft = { x: 0.41, y: 0.5 };
+    let guardRight = { x: 0.59, y: 0.5 };
 
     if (this.guardSamples.length > 0) {
       const n = this.guardSamples.length;
       cx = this.guardSamples.reduce((s, a) => s + a.cx, 0) / n;
       cy = this.guardSamples.reduce((s, a) => s + a.cy, 0) / n;
       sw = this.guardSamples.reduce((s, a) => s + a.sw, 0) / n;
-      const lwCount = this.guardSamples.filter((a) => a.lw).length;
-      if (lwCount > 0) {
+      const lwList = this.guardSamples.filter((a) => a.lw);
+      if (lwList.length > 0) {
         guardLeft = {
-          x: this.guardSamples.filter((a) => a.lw).reduce((s, a) => s + a.lw.x, 0) / lwCount,
-          y: this.guardSamples.filter((a) => a.lw).reduce((s, a) => s + a.lw.y, 0) / lwCount,
+          x: lwList.reduce((s, a) => s + a.lw.x, 0) / lwList.length,
+          y: lwList.reduce((s, a) => s + a.lw.y, 0) / lwList.length,
         };
       }
-      const rwCount = this.guardSamples.filter((a) => a.rw).length;
-      if (rwCount > 0) {
+      const rwList = this.guardSamples.filter((a) => a.rw);
+      if (rwList.length > 0) {
         guardRight = {
-          x: this.guardSamples.filter((a) => a.rw).reduce((s, a) => s + a.rw.x, 0) / rwCount,
-          y: this.guardSamples.filter((a) => a.rw).reduce((s, a) => s + a.rw.y, 0) / rwCount,
+          x: rwList.reduce((s, a) => s + a.rw.x, 0) / rwList.length,
+          y: rwList.reduce((s, a) => s + a.rw.y, 0) / rwList.length,
         };
       }
     }
@@ -241,7 +306,7 @@ export class CalibrationManager {
     this.profile = {
       ...this.profile,
       shoulderCenter: { x: cx, y: cy },
-      shoulderWidth: clamp(sw, 0.11, 0.38),
+      shoulderWidth: clamp(sw, 0.11, 0.44),
       guardLeft,
       guardRight,
       seated: this.seated,
@@ -253,10 +318,10 @@ export class CalibrationManager {
     this.reachIndex = 0;
     this.reachHoldStartMs = nowMs;
     this.reachMetrics = {
-      left: this.profile.shoulderWidth * 1.15,
-      right: this.profile.shoulderWidth * 1.15,
-      up: this.profile.shoulderWidth * 0.78,
-      down: this.seated ? this.profile.shoulderWidth * 0.38 : this.profile.shoulderWidth * 0.68,
+      left: this.profile.shoulderWidth * 1.25,
+      right: this.profile.shoulderWidth * 1.25,
+      up: this.profile.shoulderWidth * 0.85,
+      down: this.profile.shoulderWidth * 0.75,
     };
     this.step = 'REACH';
     this.stepStartedAt = nowMs;
@@ -271,15 +336,15 @@ export class CalibrationManager {
     const dy = wrist.y - cy;
 
     if (dot.hand === 'left') {
-      this.reachMetrics.left = Math.max(this.reachMetrics.left * 0.4, dx);
+      this.reachMetrics.left = Math.max(this.reachMetrics.left * 0.45, dx);
     } else {
-      this.reachMetrics.right = Math.max(this.reachMetrics.right * 0.4, dx);
+      this.reachMetrics.right = Math.max(this.reachMetrics.right * 0.45, dx);
     }
 
     if (dot.id === 'lh' || dot.id === 'rh') {
-      this.reachMetrics.up = Math.max(this.reachMetrics.up * 0.5, Math.max(0.08, -dy));
+      this.reachMetrics.up = Math.max(this.reachMetrics.up * 0.5, Math.max(0.10, -dy));
     } else {
-      this.reachMetrics.down = Math.max(this.reachMetrics.down * 0.5, Math.max(0.06, dy));
+      this.reachMetrics.down = Math.max(this.reachMetrics.down * 0.5, Math.max(0.08, dy));
     }
   }
 
@@ -297,14 +362,24 @@ export class CalibrationManager {
         intensity: this.intensity,
         seated: this.seated,
         oneArm: this.oneArm,
+        deskMode: this.deskMode,
+        aspect: this.aspect,
       });
       this.confirmIndex = 0;
+      this.confirmPadStartMs = nowMs;
       this.step = 'CONFIRM';
       this.stepStartedAt = nowMs;
     }
   }
 
-  update(frame, brightness, nowMs = performance.now()) {
+  _namedWrist(frame, hand) {
+    if (this.oneArm === 'left') return frame.leftWrist;
+    if (this.oneArm === 'right') return frame.rightWrist;
+    return hand === 'left' ? frame.leftWrist : frame.rightWrist;
+  }
+
+  update(frame, brightness, nowMs = performance.now(), aspect = this.aspect) {
+    this.aspect = aspect;
     const dt = Math.max(0, Math.min(100, nowMs - this.lastStepTickMs));
     this.lastStepTickMs = nowMs;
     if (typeof brightness === 'number') {
@@ -318,25 +393,20 @@ export class CalibrationManager {
     const pose = frame.pose;
 
     if (this.step === 'FRAME') {
-      const hipsVisible =
-        this.seated ||
-        (pose &&
-          pose.leftHip.visibility >= 0.35 &&
-          pose.rightHip.visibility >= 0.35);
       const shouldersOk =
         pose &&
         pose.hasShoulders &&
         pose.shoulderWidth >= 0.10 &&
-        pose.shoulderWidth <= 0.38 &&
+        pose.shoulderWidth <= 0.45 &&
         pose.nose.visibility >= 0.4;
 
-      if (shouldersOk && hipsVisible) {
+      if (shouldersOk) {
         this.steadyMs += dt;
       } else {
         this.steadyMs = Math.max(0, this.steadyMs - dt * 0.5);
       }
 
-      if (this.steadyMs >= 1100) {
+      if (this.steadyMs >= 1000) {
         this._enterGuard(nowMs);
       }
     } else if (this.step === 'GUARD') {
@@ -350,32 +420,21 @@ export class CalibrationManager {
         });
         this.steadyMs += dt;
       }
-      if (this.steadyMs >= 1200) {
+      if (this.steadyMs >= 1100) {
         this._finishGuard(nowMs);
       }
     } else if (this.step === 'REACH') {
       const dot = this.reachTargets[this.reachIndex];
       if (dot) {
-        const wrists = [frame.leftWrist, frame.rightWrist].filter(Boolean);
-        let bestWrist = null;
-        let bestDist = Infinity;
-        for (const w of wrists) {
-          const d = Math.hypot(w.x - dot.x, w.y - dot.y);
-          if (d < bestDist) {
-            bestDist = d;
-            bestWrist = w;
-          }
-        }
-
-        const hitRadius = this.profile.shoulderWidth * 0.42;
+        const wrist = this._namedWrist(frame, dot.hand);
+        const hitRadius = Math.max(0.08, this.profile.shoulderWidth * 0.36);
         const elapsedOnDot = nowMs - this.reachHoldStartMs;
 
-        if (bestWrist && bestDist <= hitRadius) {
-          this._recordReachSample(bestWrist);
+        if (wrist && aspectDist(wrist.x, wrist.y, dot.x, dot.y, this.aspect) <= hitRadius) {
+          this._recordReachSample(wrist);
           this._advanceReachDot(nowMs);
         } else if (elapsedOnDot >= 3600) {
-          // Record comfortable reach achieved after 3.6s even if dot was slightly far
-          if (bestWrist) this._recordReachSample(bestWrist);
+          if (wrist) this._recordReachSample(wrist);
           this._advanceReachDot(nowMs);
         }
       }
@@ -383,19 +442,22 @@ export class CalibrationManager {
       const targetId = this.confirmOrder[this.confirmIndex];
       const pad = this.confirmPads && this.confirmPads[targetId];
       if (pad) {
-        const wrists = [frame.leftWrist, frame.rightWrist].filter(Boolean);
-        for (const w of wrists) {
-          if (Math.hypot(w.x - pad.x, w.y - pad.y) <= pad.r) {
-            this.confirmIndex += 1;
-            if (this.confirmIndex >= this.confirmOrder.length) {
-              this.step = 'DONE';
-              this.saveProfile(this.profile);
-            }
-            return {
-              ...this.getUiState(nowMs),
-              confirmedPadId: targetId,
-            };
+        const wrist = this._namedWrist(frame, pad.expectedHand);
+        const hitPad =
+          wrist && aspectDist(wrist.x, wrist.y, pad.x, pad.y, this.aspect) <= pad.r;
+        const timedOut = nowMs - this.confirmPadStartMs >= 5000;
+
+        if (hitPad || timedOut) {
+          this.confirmIndex += 1;
+          this.confirmPadStartMs = nowMs;
+          if (this.confirmIndex >= this.confirmOrder.length) {
+            this.step = 'DONE';
+            this.saveProfile(this.profile);
           }
+          return {
+            ...this.getUiState(nowMs),
+            confirmedPadId: hitPad ? targetId : null,
+          };
         }
       }
     }
@@ -411,27 +473,27 @@ export class CalibrationManager {
     let activeConfirmPadId = null;
 
     if (this.step === 'FRAME') {
-      prompt = this.seated
-        ? 'Sit comfortably so your head and shoulders are in frame.'
-        : 'Stand back until your head and hips are in frame.';
+      prompt = 'Face your camera with shoulders in frame.';
       subPrompt = this.lowLightWarning
         ? 'Room looks dim — face a light if tracking flickers.'
-        : 'Hold steady for 1 second.';
-      progress = clamp(this.steadyMs / 1100, 0, 1);
+        : 'Works sitting at your desk or standing 2 m back — hold 1 second.';
+      progress = clamp(this.steadyMs / 1000, 0, 1);
     } else if (this.step === 'GUARD') {
-      prompt = 'Guard up — fists near your chest.';
+      prompt = 'Guard up — fists near chest level.';
       subPrompt = 'Measuring your shoulder center and reach scale…';
-      progress = clamp(this.steadyMs / 1200, 0, 1);
+      progress = clamp(this.steadyMs / 1100, 0, 1);
     } else if (this.step === 'REACH') {
       activeDot = this.reachTargets[this.reachIndex] || null;
-      prompt = 'Touch the glowing dot comfortably. Do not stretch.';
-      subPrompt = `Dot ${Math.min(this.reachIndex + 1, 4)} of 4 (${activeDot ? activeDot.label : ''})`;
+      prompt = activeDot
+        ? `Touch "${activeDot.label}" with your ${activeDot.hand.toUpperCase()} fist.`
+        : 'Measuring reach…';
+      subPrompt = `Dot ${Math.min(this.reachIndex + 1, this.reachTargets.length)} of ${this.reachTargets.length} (auto-advances in 3.6s)`;
       progress = clamp((nowMs - this.reachHoldStartMs) / 3600, 0, 1);
     } else if (this.step === 'CONFIRM') {
       activeConfirmPadId = this.confirmOrder[this.confirmIndex] || null;
       const pad = this.confirmPads && activeConfirmPadId ? this.confirmPads[activeConfirmPadId] : null;
       prompt = pad
-        ? `Punch Pad ${pad.id} (${pad.name}) to confirm!`
+        ? `Punch Pad ${pad.id} (${pad.name}) with your ${pad.expectedHand.toUpperCase()} fist!`
         : 'Calibration complete!';
       subPrompt = `Pad ${Math.min(this.confirmIndex + 1, this.confirmOrder.length)} of ${this.confirmOrder.length}`;
       progress = this.confirmIndex / this.confirmOrder.length;
@@ -453,28 +515,31 @@ export class CalibrationManager {
     const prof = {
       ...this.profile,
       shoulderCenter: this.liveCenter,
+      shoulderWidth: this.liveShoulderWidth,
     };
     return buildPadLayout(prof, {
       intensity: options.intensity ?? this.intensity,
       seated: options.seated ?? this.seated,
       oneArm: options.oneArm ?? this.oneArm,
+      deskMode: options.deskMode ?? this.deskMode,
+      aspect: options.aspect ?? this.aspect,
     });
   }
 
-  updateGentleDrift(pose, allowDrift = true) {
+  updateLiveFraming(pose, allowDrift = true) {
     if (!allowDrift || !pose || !pose.hasShoulders) return false;
     const dx = pose.shoulderCenter.x - this.liveCenter.x;
     const dy = pose.shoulderCenter.y - this.liveCenter.y;
-    const dist = Math.hypot(dx, dy);
-    if (dist < 0.005 || dist > 0.25) return false;
-
-    const alpha = 0.008;
-    this.liveCenter.x = clamp(this.liveCenter.x + dx * alpha, 0.25, 0.75);
-    this.liveCenter.y = clamp(this.liveCenter.y + dy * alpha, 0.25, 0.65);
+    const dSw = pose.shoulderWidth - this.liveShoulderWidth;
+    const alpha = 0.015;
+    this.liveCenter.x = clamp(this.liveCenter.x + dx * alpha, 0.28, 0.72);
+    this.liveCenter.y = clamp(this.liveCenter.y + dy * alpha, 0.25, 0.66);
+    this.liveShoulderWidth = clamp(this.liveShoulderWidth + dSw * alpha, 0.11, 0.44);
     return true;
   }
 
   resetLiveCenter() {
     this.liveCenter = { ...this.profile.shoulderCenter };
+    this.liveShoulderWidth = this.profile.shoulderWidth;
   }
 }

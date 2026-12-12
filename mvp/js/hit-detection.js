@@ -1,24 +1,30 @@
 import { SCORING, TIMING } from './config.js';
+import { aspectDist } from './coords.js';
 
 /**
- * Exact line-segment vs circle intersection test so fast 30fps punches never
- * tunnel cleanly across a pad between frames.
+ * Aspect-corrected line-segment vs circle intersection test.
+ * Evaluates distance in width-normalized space (dx, dy / aspect) so hit circles
+ * match the exact drawn pixel circles 1:1 on 16:9, 4:3, or any aspect ratio.
  */
-export function segmentIntersectsCircle(x1, y1, x2, y2, cx, cy, r) {
+export function segmentIntersectsCircle(x1, y1, x2, y2, cx, cy, r, aspect = 16 / 9) {
+  const safeAspect = Math.max(0.2, aspect || 16 / 9);
   const dx = x2 - x1;
-  const dy = y2 - y1;
+  const dy = (y2 - y1) / safeAspect;
+  const px = cx - x1;
+  const py = (cy - y1) / safeAspect;
   const lenSq = dx * dx + dy * dy;
+
   if (lenSq <= 1e-10) {
-    return Math.hypot(x2 - cx, y2 - cy) <= r;
+    return Math.hypot(px, py) <= r;
   }
-  const t = Math.max(0, Math.min(1, ((cx - x1) * dx + (cy - y1) * dy) / lenSq));
+  const t = Math.max(0, Math.min(1, (px * dx + py * dy) / lenSq));
   const closestX = x1 + t * dx;
-  const closestY = y1 + t * dy;
-  return Math.hypot(closestX - cx, closestY - cy) <= r;
+  const closestY = y1 + t * (y2 - y1);
+  return aspectDist(closestX, closestY, cx, cy, safeAspect) <= r;
 }
 
-export function pointInCircle(x, y, cx, cy, r) {
-  return Math.hypot(x - cx, y - cy) <= r;
+export function pointInCircle(x, y, cx, cy, r, aspect = 16 / 9) {
+  return aspectDist(x, y, cx, cy, aspect) <= r;
 }
 
 export class HitDetector {
@@ -55,7 +61,7 @@ export class HitDetector {
   }
 
   /**
-   * Evaluate hits for both wrists against either active cues or free-punch pads.
+   * Evaluate hits for both fists against either active cues or free-punch pads.
    */
   detectHits({
     frame,
@@ -63,6 +69,7 @@ export class HitDetector {
     activeCues = [],
     shoulderCenter = { x: 0.5, y: 0.45 },
     shoulderWidth = 0.22,
+    aspect = 16 / 9,
     freePunchMode = false,
     nowMs = performance.now(),
   }) {
@@ -88,7 +95,7 @@ export class HitDetector {
         if (freePunchMode) {
           for (const padIdStr of Object.keys(pads)) {
             const pad = pads[padIdStr];
-            if (!this._isArmed(hand, pad.id)) continue;
+            if (pad.disabled || !this._isArmed(hand, pad.id)) continue;
 
             const swept = segmentIntersectsCircle(
               prev.x,
@@ -97,11 +104,12 @@ export class HitDetector {
               wrist.y,
               pad.x,
               pad.y,
-              pad.r
+              pad.r,
+              aspect
             );
             if (!swept) continue;
 
-            const ptHit = pointInCircle(wrist.x, wrist.y, pad.x, pad.y, pad.r);
+            const ptHit = pointInCircle(wrist.x, wrist.y, pad.x, pad.y, pad.r, aspect);
             this.stats.sweptHits += 1;
             if (ptHit) this.stats.pointHits += 1;
             else this.stats.tunnelCatches += 1;
@@ -126,7 +134,11 @@ export class HitDetector {
           for (const cue of activeCues) {
             if (cue.resolved) continue;
             const pad = pads[cue.padId];
-            if (!pad || !this._isArmed(hand, pad.id)) continue;
+            if (!pad || pad.disabled || !this._isArmed(hand, pad.id)) continue;
+
+            // Enforce earliest hit window so players cannot score immediately at cue spawn (~500ms early)
+            const deltaMs = nowMs - cue.targetTimeMs - TIMING.LATENCY_OFFSET_MS;
+            if (deltaMs < -TIMING.EARLY_OPEN_MS) continue;
 
             const swept = segmentIntersectsCircle(
               prev.x,
@@ -135,11 +147,12 @@ export class HitDetector {
               wrist.y,
               pad.x,
               pad.y,
-              pad.r
+              pad.r,
+              aspect
             );
             if (!swept) continue;
 
-            const ptHit = pointInCircle(wrist.x, wrist.y, pad.x, pad.y, pad.r);
+            const ptHit = pointInCircle(wrist.x, wrist.y, pad.x, pad.y, pad.r, aspect);
             this.stats.sweptHits += 1;
             if (ptHit) this.stats.pointHits += 1;
             else this.stats.tunnelCatches += 1;
@@ -147,7 +160,6 @@ export class HitDetector {
             this._setArmed(hand, pad.id, false);
             cue.resolved = true;
 
-            const deltaMs = nowMs - cue.targetTimeMs - TIMING.LATENCY_OFFSET_MS;
             const absDelta = Math.abs(deltaMs);
             let grade = 'HIT';
             let basePoints = SCORING.HIT;
@@ -178,16 +190,15 @@ export class HitDetector {
         }
       }
 
-      // Update re-arm hysteresis AFTER hit checks so an exit stroke leaving a pad
-      // does not immediately trigger on the same frame it clears 1.6x radius.
+      // Re-arm hysteresis AFTER collision checks so exit strokes do not double-trigger
       const returnedToGuard =
-        Math.hypot(wrist.x - shoulderCenter.x, wrist.y - shoulderCenter.y) <=
+        aspectDist(wrist.x, wrist.y, shoulderCenter.x, shoulderCenter.y, aspect) <=
         shoulderWidth * 0.46;
 
       for (const padIdStr of Object.keys(pads)) {
         const pad = pads[padIdStr];
         if (!this._isArmed(hand, pad.id)) {
-          const dist = Math.hypot(wrist.x - pad.x, wrist.y - pad.y);
+          const dist = aspectDist(wrist.x, wrist.y, pad.x, pad.y, aspect);
           if (dist >= pad.r * 1.6 || returnedToGuard) {
             this._setArmed(hand, pad.id, true);
           }

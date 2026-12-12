@@ -1,5 +1,5 @@
 import { AudioEngine } from './audio.js';
-import { CalibrationManager } from './calibration.js';
+import { CalibrationManager, isDeskLayout } from './calibration.js';
 import { RoundDirector } from './choreography.js';
 import { BUILD_STAMP, INTENSITIES } from './config.js';
 import { ViewportMapper } from './coords.js';
@@ -8,10 +8,12 @@ import { EmojiParticleSystem } from './particles.js';
 import { GameRenderer } from './renderer.js';
 import { VisionTracker } from './tracker.js';
 
+const SETTINGS_STORAGE_KEY = 'bpmsparring_settings_v1';
+
 const SCRIM_ALPHA = {
-  bright: 0.15,
-  balanced: 0.32,
-  dark: 0.5,
+  bright: 0.14,
+  balanced: 0.28,
+  dark: 0.48,
 };
 
 const el = {
@@ -21,11 +23,8 @@ const el = {
   hudStatus: document.getElementById('hud-status'),
   hudStatusText: document.getElementById('hud-status-text'),
   hudTimer: document.getElementById('hud-timer'),
-  btnSwitchWebcam: document.getElementById('btn-switch-webcam'),
   btnOptionsToggle: document.getElementById('btn-options-toggle'),
   btnPause: document.getElementById('btn-pause'),
-  btnDebugToggle: document.getElementById('btn-debug-toggle'),
-  btnStopCamera: document.getElementById('btn-stop-camera'),
 
   optionsSidebar: document.getElementById('options-sidebar'),
   btnOptionsClose: document.getElementById('btn-options-close'),
@@ -35,7 +34,9 @@ const el = {
   btnBpmUp: document.getElementById('btn-bpm-up'),
   btnBeatMode: document.getElementById('btn-beat-mode'),
   btnSfxMute: document.getElementById('btn-sfx-mute'),
-  optSeated: document.getElementById('opt-seated'),
+  optDeskAuto: document.getElementById('opt-desk-auto'),
+  optDeskDesk: document.getElementById('opt-desk-desk'),
+  optDeskStand: document.getElementById('opt-desk-stand'),
   optCalm: document.getElementById('opt-calm'),
   optArmOff: document.getElementById('opt-arm-off'),
   optArmLeft: document.getElementById('opt-arm-left'),
@@ -44,7 +45,8 @@ const el = {
   optDimBalanced: document.getElementById('opt-dim-balanced'),
   optDimDark: document.getElementById('opt-dim-dark'),
   btnSidebarCalibrate: document.getElementById('btn-sidebar-calibrate'),
-  btnSidebarHome: document.getElementById('btn-sidebar-home'),
+  btnDebugToggle: document.getElementById('btn-debug-toggle'),
+  btnStopCamera: document.getElementById('btn-stop-camera'),
 
   readyDock: document.getElementById('ready-dock'),
   btnQuickStart: document.getElementById('btn-quick-start'),
@@ -65,6 +67,7 @@ const el = {
   btnEndEarly: document.getElementById('btn-end-early'),
 
   debugDrawer: document.getElementById('debug-drawer'),
+  btnDebugClose: document.getElementById('btn-debug-close'),
   dbgModePose: document.getElementById('dbg-mode-pose'),
   dbgModeHand: document.getElementById('dbg-mode-hand'),
   dbgModeMouse: document.getElementById('dbg-mode-mouse'),
@@ -74,10 +77,10 @@ const el = {
   dbgToggleTrails: document.getElementById('dbg-toggle-trails'),
   dbgToggleFreePunch: document.getElementById('dbg-toggle-freepunch'),
   dbgResetStats: document.getElementById('dbg-reset-stats'),
+  debugError: document.getElementById('debug-error'),
 
   landingScreen: document.getElementById('landing-screen'),
   btnAllowCamera: document.getElementById('btn-allow-camera'),
-  btnMouseMode: document.getElementById('btn-mouse-mode'),
   landingError: document.getElementById('landing-error'),
   buildStampText: document.getElementById('build-stamp-text'),
 
@@ -106,11 +109,11 @@ const director = new RoundDirector();
 const state = {
   screen: 'landing', // 'landing' | 'ready' | 'calibrating' | 'playing' | 'end'
   intensity: 'normal',
-  seated: false,
+  deskMode: 'auto', // 'auto' | 'desk' | 'standing'
   oneArm: 'off',
   calmMode: false,
-  videoDim: 'balanced', // 'bright' | 'balanced' | 'dark'
-  optionsOpen: true,
+  videoDim: 'balanced',
+  optionsOpen: false, // Closed by default
   freePunchMode: false,
   modelStatus: 'idle', // 'idle' | 'loading' | 'ready' | 'error'
   modelStatusText: 'Ready',
@@ -118,31 +121,87 @@ const state = {
   autoPausedForTracking: false,
   lastLightCheckMs: 0,
   lastBrightness: null,
+  lastPointerActivityMs: performance.now(),
   debug: {
-    enabled: false,
+    enabled: false, // Closed by default
     showGrid: true,
     showTrails: true,
   },
 };
 
-function showError(msg) {
-  if (!msg) {
-    el.landingError.classList.add('hidden');
-    el.landingError.textContent = '';
-    return;
+function loadSavedSettings() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return;
+    const s = JSON.parse(raw);
+    if (s.intensity && INTENSITIES[s.intensity]) state.intensity = s.intensity;
+    if (['auto', 'desk', 'standing'].includes(s.deskMode)) state.deskMode = s.deskMode;
+    if (['off', 'left', 'right'].includes(s.oneArm)) state.oneArm = s.oneArm;
+    if (typeof s.calmMode === 'boolean') state.calmMode = s.calmMode;
+    if (SCRIM_ALPHA[s.videoDim] !== undefined) state.videoDim = s.videoDim;
+    if (typeof s.bpm === 'number') audio.setBpm(s.bpm);
+    if (['groove', 'metronome', 'mute'].includes(s.beatMode)) audio.setBeatMode(s.beatMode);
+    if (typeof s.sfxMuted === 'boolean') audio.setSfxMuted(s.sfxMuted);
+  } catch {
+    // Ignore storage issues
   }
-  el.landingError.textContent = msg;
-  el.landingError.classList.remove('hidden');
 }
 
-function showReadyError(msg) {
+function saveSettings() {
+  try {
+    localStorage.setItem(
+      SETTINGS_STORAGE_KEY,
+      JSON.stringify({
+        intensity: state.intensity,
+        deskMode: state.deskMode,
+        oneArm: state.oneArm,
+        calmMode: state.calmMode,
+        videoDim: state.videoDim,
+        bpm: audio.bpm,
+        beatMode: audio.beatMode,
+        sfxMuted: audio.sfxMuted,
+      })
+    );
+  } catch {
+    // Ignore storage issues
+  }
+}
+
+function applySavedSettingsToControls() {
+  for (const b of el.intensityPills.querySelectorAll('button')) {
+    b.classList.toggle('active', b.dataset.intensity === state.intensity);
+  }
+  el.optCalm.checked = state.calmMode;
+  el.optDeskAuto.classList.toggle('active', state.deskMode === 'auto');
+  el.optDeskDesk.classList.toggle('active', state.deskMode === 'desk');
+  el.optDeskStand.classList.toggle('active', state.deskMode === 'standing');
+  el.optArmOff.classList.toggle('active', state.oneArm === 'off');
+  el.optArmLeft.classList.toggle('active', state.oneArm === 'left');
+  el.optArmRight.classList.toggle('active', state.oneArm === 'right');
+  el.optDimBright.classList.toggle('active', state.videoDim === 'bright');
+  el.optDimBalanced.classList.toggle('active', state.videoDim === 'balanced');
+  el.optDimDark.classList.toggle('active', state.videoDim === 'dark');
+  const beatLabel =
+    audio.beatMode === 'groove' ? 'Groove' : audio.beatMode === 'metronome' ? 'Metronome' : 'Mute';
+  el.btnBeatMode.textContent = `Beat: ${beatLabel}`;
+  el.btnSfxMute.textContent = `SFX: ${audio.sfxMuted ? 'Muted' : 'On'}`;
+  el.hudBpm.textContent = `${audio.bpm} BPM`;
+}
+
+function showBanner(elTarget, msg) {
   if (!msg) {
-    el.readyError.classList.add('hidden');
-    el.readyError.textContent = '';
+    elTarget.classList.add('hidden');
+    elTarget.textContent = '';
     return;
   }
-  el.readyError.textContent = msg;
-  el.readyError.classList.remove('hidden');
+  elTarget.textContent = msg;
+  elTarget.classList.remove('hidden');
+}
+
+function clearAllErrors() {
+  showBanner(el.landingError, '');
+  showBanner(el.readyError, '');
+  showBanner(el.debugError, '');
 }
 
 function setStatusBadge(kind, text) {
@@ -158,6 +217,15 @@ function formatTime(secLeft) {
   const m = Math.floor(s / 60);
   const rem = s % 60;
   return `${m}:${String(rem).padStart(2, '0')}`;
+}
+
+function effectiveSeated() {
+  if (state.deskMode === 'desk') return true;
+  if (state.deskMode === 'standing') return false;
+  return isDeskLayout(
+    { shoulderWidth: calibration.liveShoulderWidth },
+    { deskMode: 'auto' }
+  );
 }
 
 function syncUiVisibility() {
@@ -176,7 +244,6 @@ function syncUiVisibility() {
 
   el.hudTimer.classList.toggle('hidden', state.screen !== 'playing');
   el.btnPause.classList.toggle('hidden', state.screen !== 'playing');
-  el.btnSwitchWebcam.classList.toggle('hidden', !inArena || tracker.mode !== 'mouse');
 
   const isPaused = state.screen === 'playing' && director.paused;
   el.pausePill.classList.toggle('hidden', !isPaused);
@@ -186,134 +253,124 @@ function syncUiVisibility() {
   el.btnPause.textContent = director.paused ? 'Resume' : 'Pause';
   el.hudBpm.textContent = `${audio.bpm} BPM`;
 
-  // Debug controls state
   el.dbgModePose.classList.toggle('active', tracker.mode === 'pose');
   el.dbgModeHand.classList.toggle('active', tracker.mode === 'hand');
   el.dbgModeMouse.classList.toggle('active', tracker.mode === 'mouse');
   el.dbgRes720.classList.toggle('active', tracker.requestedResolution.width === 1280);
   el.dbgRes480.classList.toggle('active', tracker.requestedResolution.width === 640);
   el.dbgToggleGrid.classList.toggle('active', state.debug.showGrid);
-  el.dbgToggleGrid.textContent = `Grid: ${state.debug.showGrid ? 'On' : 'Off'}`;
+  el.dbgToggleGrid.textContent = `Grid + Hit Circle: ${state.debug.showGrid ? 'On' : 'Off'}`;
   el.dbgToggleTrails.classList.toggle('active', state.debug.showTrails);
   el.dbgToggleTrails.textContent = `Trails: ${state.debug.showTrails ? 'On' : 'Off'}`;
   el.dbgToggleFreePunch.classList.toggle('active', state.freePunchMode);
   el.dbgToggleFreePunch.textContent = `10-Punch Free Test: ${state.freePunchMode ? 'On' : 'Off'}`;
 }
 
-function readSidebarOptions() {
-  state.seated = el.optSeated.checked;
-  state.calmMode = el.optCalm.checked;
-}
+/**
+ * Transactional camera + tracker mode switch.
+ * Never mutates tracker.mode until the stream & model succeed; reverts cleanly on error.
+ */
+async function switchTrackerMode(targetMode) {
+  clearAllErrors();
+  const prevMode = tracker.mode;
 
-function loadModelInBackground(mode) {
-  if (mode === 'mouse') {
+  if (targetMode === 'mouse') {
+    tracker.stopCamera();
+    await tracker.setMode('mouse');
     setStatusBadge('ready', 'Mouse Test Mode');
-    return;
+    syncUiVisibility();
+    return true;
   }
-  const label = mode === 'pose' ? 'Pose Lite' : 'HandLandmarker';
-  setStatusBadge('loading', `Loading ${label}…`);
-  tracker
-    .ensureModel(mode)
-    .then(() => {
-      if (tracker.mode === mode) {
-        setStatusBadge('ready', `${label} Ready (${tracker.activeDelegate})`);
-      }
-    })
-    .catch(() => {
-      if (tracker.mode === mode) {
-        setStatusBadge('error', `${label} failed to load — check network or switch to Mouse`);
-      }
-    });
-}
 
-async function ensureCameraAndTracker(mode = 'pose') {
-  showError('');
-  showReadyError('');
-  if (mode !== 'mouse') {
-    if (!tracker.stream) {
+  const label = targetMode === 'pose' ? 'Pose Lite' : 'HandLandmarker';
+  setStatusBadge('loading', `Loading ${label}…`);
+
+  try {
+    if (!tracker.hasLiveStream()) {
       await tracker.startCamera(el.video, tracker.requestedResolution);
     }
-    tracker.mode = mode;
-    tracker.metrics.mode = mode;
-    tracker.leftFilter.reset();
-    tracker.rightFilter.reset();
-    loadModelInBackground(mode);
-  } else {
-    tracker.mode = 'mouse';
-    tracker.metrics.mode = 'mouse';
-    tracker.leftFilter.reset();
-    tracker.rightFilter.reset();
-    setStatusBadge('ready', 'Mouse Test Mode');
+    await tracker.setMode(targetMode);
+    setStatusBadge('ready', `${label} Ready (${tracker.activeDelegate})`);
+    syncUiVisibility();
+    return true;
+  } catch (err) {
+    // Revert cleanly if previous mode was valid, otherwise stay honest
+    tracker.mode = prevMode;
+    tracker.metrics.mode = prevMode;
+    const msg = tracker.cameraError || tracker.modelError || err.message || 'Camera/model error';
+    setStatusBadge(
+      prevMode === 'mouse' ? 'ready' : 'error',
+      prevMode === 'mouse' ? 'Mouse Test Mode (cam failed)' : `${label} unavailable`
+    );
+    showBanner(el.readyError, msg);
+    showBanner(el.debugError, msg);
+    syncUiVisibility();
+    return false;
   }
 }
 
-async function startCalibrationWithCamera() {
-  showReadyError('');
-  if (tracker.mode === 'mouse' || !tracker.stream) {
-    try {
-      await ensureCameraAndTracker('pose');
-      syncUiVisibility();
-    } catch (err) {
-      if (state.screen === 'end') {
-        enterReadyStage();
+function startBeatScheduler(bpm, resumeBeatIndex = 0) {
+  audio.startBeats(
+    bpm,
+    (beatInfo) => {
+      const cue = director.onBeat(beatInfo);
+      audio.setRestBar(director.isRestBar);
+      if (cue && !state.calmMode) {
+        const pads = calibration.getActivePads({
+          intensity: state.intensity,
+          seated: effectiveSeated(),
+          oneArm: state.oneArm,
+          deskMode: state.deskMode,
+          aspect: mapper.aspect,
+        });
+        const pad = pads[cue.padId];
+        if (pad) {
+          const c = mapper.normToCanvas(pad.x, pad.y);
+          particles.clearNearPad(c.x, c.y, mapper.normLenToPx(pad.r));
+        }
       }
-      setStatusBadge('error', 'Camera unavailable');
-      showReadyError(tracker.cameraError || err.message);
-      return;
-    }
-  }
-  enterCalibration();
-}
-
-function startBeatScheduler(bpm) {
-  audio.startBeats(bpm, (beatInfo) => {
-    const cue = director.onBeat(beatInfo);
-    audio.setRestBar(director.isRestBar);
-    if (cue && !state.calmMode) {
-      const pads = calibration.getActivePads({
-        intensity: state.intensity,
-        seated: state.seated,
-        oneArm: state.oneArm,
-      });
-      const pad = pads[cue.padId];
-      if (pad) {
-        const c = mapper.normToCanvas(pad.x, pad.y);
-        particles.clearNearPad(c.x, c.y, mapper.normLenToPx(pad.r));
-      }
-    }
-  });
+    },
+    { resumeBeatIndex }
+  );
 }
 
 function beginRound() {
-  readSidebarOptions();
   particles.initSprites();
   particles.clearAll();
   hitDetector.reset();
   calibration.resetLiveCenter();
   state.trackingLostSinceMs = null;
   state.autoPausedForTracking = false;
-  state.optionsOpen = false; // Clear playfield for round
+  state.optionsOpen = false;
+  state.lastPointerActivityMs = performance.now();
 
   director.start({
     intensity: state.intensity,
-    seated: state.seated,
+    seated: effectiveSeated(),
     oneArm: state.oneArm,
   });
 
   state.screen = 'playing';
   const cfg = INTENSITIES[state.intensity] || INTENSITIES.normal;
-  startBeatScheduler(audio.bpm || cfg.defaultBpm);
+  startBeatScheduler(audio.bpm || cfg.defaultBpm, 0);
   syncUiVisibility();
 }
 
-function enterCalibration() {
+async function startCalibrationWithCamera() {
+  clearAllErrors();
+  if (tracker.mode === 'mouse' || !tracker.hasLiveStream()) {
+    const ok = await switchTrackerMode('pose');
+    if (!ok) return;
+  }
   audio.stopBeats();
   director.active = false;
   state.optionsOpen = false;
   calibration.start({
-    seated: state.seated,
+    seated: state.deskMode === 'desk',
     oneArm: state.oneArm,
     intensity: state.intensity,
+    deskMode: state.deskMode,
+    aspect: mapper.aspect,
   });
   state.screen = 'calibrating';
   syncUiVisibility();
@@ -324,13 +381,13 @@ function enterReadyStage() {
   director.active = false;
   hitDetector.reset();
   state.screen = 'ready';
-  state.optionsOpen = true;
   syncUiVisibility();
 }
 
 function finishRound() {
   audio.stopBeats();
   director.active = false;
+  el.topBar.classList.remove('faded');
   const sum = director.getSummary();
   el.endHits.textContent = String(sum.hits);
   el.endStreak.textContent = String(sum.bestStreak);
@@ -346,64 +403,59 @@ function goHome() {
   director.active = false;
   tracker.stopCamera();
   particles.clearAll();
+  state.optionsOpen = false;
+  state.debug.enabled = false;
+  el.topBar.classList.remove('faded');
   state.screen = 'landing';
   syncUiVisibility();
 }
 
-// First window: Allow Facing Camera to Start Game
+// First window: ONE button -> Allow Facing Camera to Start Game
 el.btnAllowCamera.addEventListener('click', async () => {
-  showError('');
+  clearAllErrors();
   audio.init();
   particles.initSprites();
   try {
     el.btnAllowCamera.disabled = true;
-    el.btnAllowCamera.textContent = 'Requesting Camera…';
+    el.btnAllowCamera.textContent = 'Starting Camera…';
+    // Start live webcam stream first so the player sees themselves immediately
     await tracker.startCamera(el.video, tracker.requestedResolution);
-    tracker.mode = 'pose';
-    tracker.metrics.mode = 'pose';
     hitDetector.reset();
     state.screen = 'ready';
-    state.optionsOpen = true;
-    loadModelInBackground('pose');
+    state.optionsOpen = false;
+    state.debug.enabled = false;
+    setStatusBadge('loading', 'Loading Pose Lite…');
     syncUiVisibility();
+
+    // Load Pose Lite in background without blocking the mirror
+    tracker
+      .setMode('pose')
+      .then(() => {
+        if (state.screen !== 'landing') {
+          setStatusBadge('ready', `Pose Lite Ready (${tracker.activeDelegate})`);
+        }
+      })
+      .catch((err) => {
+        const msg = tracker.modelError || err.message || 'Vision model failed to load';
+        setStatusBadge('error', 'Model failed — check network');
+        showBanner(el.readyError, msg);
+      });
   } catch (err) {
-    showError(tracker.cameraError || err.message);
+    showBanner(el.landingError, tracker.cameraError || err.message);
   } finally {
     el.btnAllowCamera.disabled = false;
     el.btnAllowCamera.textContent = 'Allow Facing Camera to Start Game';
   }
 });
 
-// Quiet fallback: Mouse Test Mode enters the same Ready Stage with sidebars
-el.btnMouseMode.addEventListener('click', async () => {
-  showError('');
-  audio.init();
-  particles.initSprites();
-  tracker.stopCamera();
-  await tracker.setMode('mouse');
-  setStatusBadge('ready', 'Mouse Test Mode');
-  hitDetector.reset();
-  state.screen = 'ready';
-  state.optionsOpen = true;
-  syncUiVisibility();
-});
-
-// Ready Dock buttons
+// Ready stage controls
 el.btnQuickStart.addEventListener('click', beginRound);
 el.btnStartCalibrate.addEventListener('click', startCalibrationWithCamera);
-el.btnSwitchWebcam.addEventListener('click', async () => {
-  try {
-    await ensureCameraAndTracker('pose');
-    syncUiVisibility();
-  } catch (err) {
-    setStatusBadge('error', 'Camera unavailable');
-    showReadyError(tracker.cameraError || err.message);
-  }
-});
 
-// Left Options Sidebar bindings
+// Settings drawer controls
 el.btnOptionsToggle.addEventListener('click', () => {
   state.optionsOpen = !state.optionsOpen;
+  state.lastPointerActivityMs = performance.now();
   syncUiVisibility();
 });
 el.btnOptionsClose.addEventListener('click', () => {
@@ -421,16 +473,31 @@ el.intensityPills.addEventListener('click', (e) => {
   const cfg = INTENSITIES[state.intensity] || INTENSITIES.normal;
   audio.setBpm(cfg.defaultBpm);
   el.hudBpm.textContent = `${audio.bpm} BPM`;
+  saveSettings();
 });
 
-el.optSeated.addEventListener('change', readSidebarOptions);
-el.optCalm.addEventListener('change', readSidebarOptions);
+function setDeskMode(mode) {
+  state.deskMode = mode;
+  el.optDeskAuto.classList.toggle('active', mode === 'auto');
+  el.optDeskDesk.classList.toggle('active', mode === 'desk');
+  el.optDeskStand.classList.toggle('active', mode === 'standing');
+  saveSettings();
+}
+el.optDeskAuto.addEventListener('click', () => setDeskMode('auto'));
+el.optDeskDesk.addEventListener('click', () => setDeskMode('desk'));
+el.optDeskStand.addEventListener('click', () => setDeskMode('standing'));
+
+el.optCalm.addEventListener('change', () => {
+  state.calmMode = el.optCalm.checked;
+  saveSettings();
+});
 
 function setOneArm(arm) {
   state.oneArm = arm;
   el.optArmOff.classList.toggle('active', arm === 'off');
   el.optArmLeft.classList.toggle('active', arm === 'left');
   el.optArmRight.classList.toggle('active', arm === 'right');
+  saveSettings();
 }
 el.optArmOff.addEventListener('click', () => setOneArm('off'));
 el.optArmLeft.addEventListener('click', () => setOneArm('left'));
@@ -441,21 +508,32 @@ function setVideoDim(dim) {
   el.optDimBright.classList.toggle('active', dim === 'bright');
   el.optDimBalanced.classList.toggle('active', dim === 'balanced');
   el.optDimDark.classList.toggle('active', dim === 'dark');
+  saveSettings();
 }
 el.optDimBright.addEventListener('click', () => setVideoDim('bright'));
 el.optDimBalanced.addEventListener('click', () => setVideoDim('balanced'));
 el.optDimDark.addEventListener('click', () => setVideoDim('dark'));
 
 el.btnSidebarCalibrate.addEventListener('click', startCalibrationWithCamera);
-el.btnSidebarHome.addEventListener('click', goHome);
+el.btnDebugToggle.addEventListener('click', () => {
+  state.debug.enabled = !state.debug.enabled;
+  syncUiVisibility();
+});
+el.btnDebugClose.addEventListener('click', () => {
+  state.debug.enabled = false;
+  syncUiVisibility();
+});
+el.btnStopCamera.addEventListener('click', goHome);
 
 el.btnBpmDown.addEventListener('click', () => {
   audio.setBpm(audio.bpm - 4);
   el.hudBpm.textContent = `${audio.bpm} BPM`;
+  saveSettings();
 });
 el.btnBpmUp.addEventListener('click', () => {
   audio.setBpm(audio.bpm + 4);
   el.hudBpm.textContent = `${audio.bpm} BPM`;
+  saveSettings();
 });
 
 el.btnBeatMode.addEventListener('click', () => {
@@ -464,11 +542,13 @@ el.btnBeatMode.addEventListener('click', () => {
   audio.setBeatMode(next);
   const label = next === 'groove' ? 'Groove' : next === 'metronome' ? 'Metronome' : 'Mute';
   el.btnBeatMode.textContent = `Beat: ${label}`;
+  saveSettings();
 });
 
 el.btnSfxMute.addEventListener('click', () => {
   audio.setSfxMuted(!audio.sfxMuted);
   el.btnSfxMute.textContent = `SFX: ${audio.sfxMuted ? 'Muted' : 'On'}`;
+  saveSettings();
 });
 
 // Calibration controls
@@ -480,14 +560,15 @@ el.btnCalSkip.addEventListener('click', () => {
 });
 el.btnCalCancel.addEventListener('click', enterReadyStage);
 
-// Top HUD controls
+// Pause / Resume (preserving cues and beat index!)
 el.btnPause.addEventListener('click', () => {
   if (state.screen !== 'playing') return;
+  const now = performance.now();
   if (director.paused) {
-    director.resume();
-    startBeatScheduler(audio.bpm);
+    director.resume(now);
+    startBeatScheduler(audio.bpm, audio.beatIndex);
   } else {
-    director.pause();
+    director.pause(now);
     audio.stopBeats();
   }
   syncUiVisibility();
@@ -495,55 +576,38 @@ el.btnPause.addEventListener('click', () => {
 
 el.btnResume.addEventListener('click', () => {
   if (state.screen !== 'playing') return;
+  const now = performance.now();
   state.autoPausedForTracking = false;
   state.trackingLostSinceMs = null;
-  director.resume();
-  startBeatScheduler(audio.bpm);
+  director.resume(now);
+  startBeatScheduler(audio.bpm, audio.beatIndex);
   syncUiVisibility();
 });
 
 el.btnEndEarly.addEventListener('click', finishRound);
 
-el.btnDebugToggle.addEventListener('click', () => {
-  state.debug.enabled = !state.debug.enabled;
-  syncUiVisibility();
-});
-
-el.btnStopCamera.addEventListener('click', goHome);
-
-// Debug Drawer A/B controls
-el.dbgModePose.addEventListener('click', async () => {
-  try {
-    await ensureCameraAndTracker('pose');
-    syncUiVisibility();
-  } catch (err) {
-    console.error(err);
-  }
-});
-
-el.dbgModeHand.addEventListener('click', async () => {
-  try {
-    await ensureCameraAndTracker('hand');
-    syncUiVisibility();
-  } catch (err) {
-    console.error(err);
-  }
-});
-
-el.dbgModeMouse.addEventListener('click', async () => {
-  tracker.stopCamera();
-  await tracker.setMode('mouse');
-  setStatusBadge('ready', 'Mouse Test Mode');
-  syncUiVisibility();
-});
+// Debug Drawer A/B controls (transactional!)
+el.dbgModePose.addEventListener('click', () => switchTrackerMode('pose'));
+el.dbgModeHand.addEventListener('click', () => switchTrackerMode('hand'));
+el.dbgModeMouse.addEventListener('click', () => switchTrackerMode('mouse'));
 
 el.dbgRes720.addEventListener('click', async () => {
-  await tracker.setResolution(1280, 720).catch(() => {});
+  clearAllErrors();
+  try {
+    await tracker.setResolution(1280, 720);
+  } catch (err) {
+    showBanner(el.debugError, tracker.cameraError || err.message);
+  }
   syncUiVisibility();
 });
 
 el.dbgRes480.addEventListener('click', async () => {
-  await tracker.setResolution(640, 480).catch(() => {});
+  clearAllErrors();
+  try {
+    await tracker.setResolution(640, 480);
+  } catch (err) {
+    showBanner(el.debugError, tracker.cameraError || err.message);
+  }
   syncUiVisibility();
 });
 
@@ -571,9 +635,10 @@ el.btnPlayAgain.addEventListener('click', beginRound);
 el.btnEndRecalibrate.addEventListener('click', startCalibrationWithCamera);
 el.btnEndReady.addEventListener('click', enterReadyStage);
 
-// Keyboard shortcuts: D = Debug sidebar, O = Options sidebar
+// Keyboard shortcuts + pointer activity fade tracking
 window.addEventListener('keydown', (e) => {
   if (state.screen === 'landing' || state.screen === 'end') return;
+  state.lastPointerActivityMs = performance.now();
   if (e.key === 'd' || e.key === 'D') {
     state.debug.enabled = !state.debug.enabled;
     syncUiVisibility();
@@ -583,13 +648,16 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// Mouse Test Mode pointer tracking
+window.addEventListener('pointermove', () => {
+  state.lastPointerActivityMs = performance.now();
+  el.topBar.classList.remove('faded');
+});
+
+// Mouse Test Mode pointer tracking (Debug-only mode)
 el.canvas.addEventListener('pointermove', (e) => {
   if (tracker.mode !== 'mouse') return;
   const rect = el.canvas.getBoundingClientRect();
-  const px = e.clientX - rect.left;
-  const py = e.clientY - rect.top;
-  const norm = mapper.canvasToNorm(px, py);
+  const norm = mapper.canvasToNorm(e.clientX - rect.left, e.clientY - rect.top);
   tracker.setMouseNorm(norm.x, norm.y, e.shiftKey);
 });
 
@@ -597,9 +665,7 @@ el.canvas.addEventListener('pointerdown', (e) => {
   if (tracker.mode !== 'mouse') return;
   audio.init();
   const rect = el.canvas.getBoundingClientRect();
-  const px = e.clientX - rect.left;
-  const py = e.clientY - rect.top;
-  const norm = mapper.canvasToNorm(px, py);
+  const norm = mapper.canvasToNorm(e.clientX - rect.left, e.clientY - rect.top);
   tracker.setMouseNorm(norm.x, norm.y, e.shiftKey);
 });
 
@@ -609,7 +675,7 @@ el.canvas.addEventListener('pointerleave', () => {
   }
 });
 
-function handleHits(hits, pads, nowMs, isFreePreview = false) {
+function handleHits(hits, pads, nowMs, isReadyPreview = false) {
   for (const hit of hits) {
     const pad = pads[hit.padId];
     if (!pad) continue;
@@ -620,7 +686,7 @@ function handleHits(hits, pads, nowMs, isFreePreview = false) {
     audio.playThock(pad.id, hit.grade, hit.isPower);
     renderer.triggerPadImpact(pad.id, pad.color, nowMs);
 
-    if (!isFreePreview && state.screen === 'playing' && !state.freePunchMode) {
+    if (!isReadyPreview && state.screen === 'playing' && !state.freePunchMode) {
       const outcome = director.applyHit(hit);
       const sub = hit.isPower ? 'POWER +20' : hit.offHand ? 'OFF-HAND' : '';
       renderer.triggerPopup(c.x, c.y - padPxR * 0.5, hit.grade, pad.color, sub, nowMs);
@@ -658,7 +724,6 @@ function handleHits(hits, pads, nowMs, isFreePreview = false) {
         }
       }
     } else {
-      // Ready-stage live preview or Debug Free-Punch mode
       const label = hit.sweptOnly ? 'SWEPT!' : pad.short;
       renderer.triggerPopup(
         c.x,
@@ -687,6 +752,7 @@ function mainLoop(nowMs) {
 
   const frame = tracker.step(nowMs);
   const autoDegrade = tracker.metrics.autoDegrade;
+  const aspect = mapper.aspect;
   let calUi = null;
 
   if (state.screen === 'calibrating') {
@@ -694,7 +760,7 @@ function mainLoop(nowMs) {
       state.lastLightCheckMs = nowMs;
       state.lastBrightness = tracker.sampleFrameBrightness();
     }
-    calUi = calibration.update(frame, state.lastBrightness, nowMs);
+    calUi = calibration.update(frame, state.lastBrightness, nowMs, aspect);
     el.calTitle.textContent = calUi.prompt;
     el.calSub.textContent = calUi.subPrompt;
     el.calProgressFill.style.width = `${Math.round(calUi.progress * 100)}%`;
@@ -710,52 +776,78 @@ function mainLoop(nowMs) {
     }
   }
 
+  // Continuously adapt Desk vs Standing framing while on Ready stage
+  if (state.screen === 'ready' && frame.pose) {
+    calibration.updateLiveFraming(frame.pose, true);
+  }
+
   const pads = calibration.getActivePads({
     intensity: state.intensity,
-    seated: state.seated,
+    seated: state.deskMode === 'desk',
     oneArm: state.oneArm,
+    deskMode: state.deskMode,
+    aspect,
   });
 
   if (state.screen === 'ready') {
-    // Allow live test-punching pads right away while browsing Options
+    // Punch ANY active pad on Ready stage to learn fist points and launch the round immediately!
     const hits = hitDetector.detectHits({
       frame,
       pads,
       activeCues: [],
       shoulderCenter: calibration.liveCenter,
-      shoulderWidth: calibration.profile.shoulderWidth,
+      shoulderWidth: calibration.liveShoulderWidth,
+      aspect,
       freePunchMode: true,
       nowMs,
     });
-    handleHits(hits, pads, nowMs, true);
+    if (hits.length > 0) {
+      handleHits(hits, pads, nowMs, true);
+      if (!state.freePunchMode && !state.optionsOpen && !state.debug.enabled) {
+        beginRound();
+      }
+    }
   } else if (state.screen === 'playing') {
-    // Pause gracefully if webcam tracking drops for >1.2s (never in Mouse mode or while model still loading)
-    if (tracker.mode !== 'mouse' && state.modelStatus === 'ready') {
+    // Fade top HUD bar quietly during uninterrupted play
+    const shouldFade =
+      !director.paused &&
+      !state.optionsOpen &&
+      !state.debug.enabled &&
+      nowMs - state.lastPointerActivityMs > 2500;
+    el.topBar.classList.toggle('faded', shouldFade);
+
+    // Tracking-lost auto-pause ONLY after stream + model + at least 1 completed inference
+    if (
+      tracker.mode !== 'mouse' &&
+      tracker.hasLiveStream() &&
+      state.modelStatus === 'ready' &&
+      tracker.hasCompletedInference
+    ) {
       if (!frame.hasTracking) {
         if (state.trackingLostSinceMs === null) {
           state.trackingLostSinceMs = nowMs;
-        } else if (!director.paused && nowMs - state.trackingLostSinceMs > 1200) {
+        } else if (!director.paused && nowMs - state.trackingLostSinceMs > 1400) {
           state.autoPausedForTracking = true;
-          director.pause();
+          director.pause(nowMs);
           audio.stopBeats();
           el.pauseTitle.textContent = 'Step Back Into Frame';
-          el.pauseMsg.textContent = 'We lost sight of you for a moment. Stand in view to continue.';
+          el.pauseMsg.textContent =
+            'We lost sight of you for a moment. Move into view to continue.';
           syncUiVisibility();
         }
       } else {
         state.trackingLostSinceMs = null;
         if (state.autoPausedForTracking && director.paused) {
           state.autoPausedForTracking = false;
-          director.resume();
-          startBeatScheduler(audio.bpm);
+          director.resume(nowMs);
+          startBeatScheduler(audio.bpm, audio.beatIndex);
           syncUiVisibility();
         }
       }
     }
 
-    // Gentle shoulder center re-anchor only between active cues
     if (frame.pose && director.activeCues.length === 0) {
-      calibration.updateGentleDrift(frame.pose, true);
+      calibration.updateLiveFraming(frame.pose, true);
     }
 
     const { justFinished } = director.tick(nowMs);
@@ -767,7 +859,8 @@ function mainLoop(nowMs) {
         pads,
         activeCues: director.activeCues,
         shoulderCenter: calibration.liveCenter,
-        shoulderWidth: calibration.profile.shoulderWidth,
+        shoulderWidth: calibration.liveShoulderWidth,
+        aspect,
         freePunchMode: state.freePunchMode,
         nowMs,
       });
@@ -782,6 +875,8 @@ function mainLoop(nowMs) {
       }
       finishRound();
     }
+  } else {
+    el.topBar.classList.remove('faded');
   }
 
   const leftInset = state.optionsOpen ? 296 : 0;
@@ -789,12 +884,20 @@ function mainLoop(nowMs) {
 
   renderer.render({
     video: el.video,
+    hasLiveVideo: tracker.mode !== 'mouse' && tracker.hasLiveStream(),
     frame,
     pads,
     activeCues: state.screen === 'playing' ? director.activeCues : [],
     directorState: state.screen === 'playing' ? director : null,
     calibrationUi: calUi,
+    readyPrompt:
+      state.screen === 'ready'
+        ? state.optionsOpen || state.debug.enabled
+          ? 'TEST-PUNCH ANY PAD!'
+          : 'PUNCH ANY PAD TO START!'
+        : '',
     shoulderCenter: calibration.liveCenter,
+    shoulderWidth: calibration.liveShoulderWidth,
     calmMode: state.calmMode,
     autoDegrade,
     videoScrimAlpha: SCRIM_ALPHA[state.videoDim] ?? SCRIM_ALPHA.balanced,
@@ -813,5 +916,7 @@ function mainLoop(nowMs) {
   });
 }
 
+loadSavedSettings();
+applySavedSettingsToControls();
 syncUiVisibility();
 requestAnimationFrame(mainLoop);

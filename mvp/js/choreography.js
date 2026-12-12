@@ -30,6 +30,20 @@ const SWEATY_EXTRAS = [
   [3, 6, 4, 5],
 ];
 
+const LEFT_ARM_COMBOS = [
+  [1, 3],
+  [3, 1, 5],
+  [1, 5, 3],
+  [1, 1, 3],
+];
+
+const RIGHT_ARM_COMBOS = [
+  [2, 4],
+  [4, 2, 6],
+  [2, 6, 4],
+  [2, 2, 4],
+];
+
 export class RoundDirector {
   constructor() {
     this.intensity = 'normal';
@@ -50,6 +64,7 @@ export class RoundDirector {
     this.finished = false;
     this.elapsedSec = 0;
     this.lastFrameMs = 0;
+    this.pausedAtMs = 0;
 
     this.score = 0;
     this.hits = 0;
@@ -74,19 +89,25 @@ export class RoundDirector {
     this.lastFrameMs = performance.now();
   }
 
-  pause() {
+  pause(nowMs = performance.now()) {
+    if (this.paused) return;
     this.paused = true;
+    this.pausedAtMs = nowMs;
   }
 
-  resume() {
+  resume(nowMs = performance.now()) {
+    if (!this.paused) return;
+    const pauseDeltaMs = Math.max(0, nowMs - this.pausedAtMs);
+    for (const cue of this.activeCues) {
+      if (!cue.resolved) {
+        cue.spawnTimeMs += pauseDeltaMs;
+        cue.targetTimeMs += pauseDeltaMs;
+      }
+    }
     this.paused = false;
-    this.lastFrameMs = performance.now();
+    this.lastFrameMs = nowMs;
   }
 
-  /**
-   * Advances round timer and expires missed cues.
-   * Returns expired cues and whether the round just finished.
-   */
   tick(nowMs = performance.now()) {
     if (!this.active || this.paused || this.finished) {
       this.lastFrameMs = nowMs;
@@ -125,7 +146,16 @@ export class RoundDirector {
     return { expiredCues, justFinished };
   }
 
+  _allowedPads() {
+    if (this.oneArm === 'left') return [1, 3, 5];
+    if (this.oneArm === 'right') return [2, 4, 6];
+    if (this.seated) return [1, 2, 3, 4];
+    return [1, 2, 3, 4, 5, 6];
+  }
+
   _pickComboPool() {
+    if (this.oneArm === 'left') return LEFT_ARM_COMBOS;
+    if (this.oneArm === 'right') return RIGHT_ARM_COMBOS;
     const cfg = INTENSITIES[this.intensity] || INTENSITIES.normal;
     if (this.seated) return SEATED_COMBOS;
     if (cfg.allowFastCombos) return [...STANDING_COMBOS, ...SWEATY_EXTRAS];
@@ -133,9 +163,12 @@ export class RoundDirector {
   }
 
   _nextPadFromChoreography(barIndex) {
-    // Bars 0-1: Warm-up alternates 1 and 2 gently
+    // Bars 0-1: Warm-up alternates first two allowed pads gently
     if (barIndex < 2) {
-      const pad = this.lastPadIds[this.lastPadIds.length - 1] === 1 ? 2 : 1;
+      const allowed = this._allowedPads();
+      const first = allowed[0];
+      const second = allowed[1] ?? allowed[0];
+      const pad = this.lastPadIds[this.lastPadIds.length - 1] === first ? second : first;
       this._pushPadHistory(pad);
       return pad;
     }
@@ -147,13 +180,12 @@ export class RoundDirector {
     }
 
     let nextPad = this.comboQueue.shift();
-    // Rule: never the same pad 3 times in a row
     const len = this.lastPadIds.length;
     if (len >= 2 && this.lastPadIds[len - 1] === nextPad && this.lastPadIds[len - 2] === nextPad) {
-      const alternatives = (this.seated ? [1, 2, 3, 4] : [1, 2, 3, 4, 5, 6]).filter(
-        (id) => id !== nextPad
-      );
-      nextPad = alternatives[Math.floor(Math.random() * alternatives.length)];
+      const alternatives = this._allowedPads().filter((id) => id !== nextPad);
+      if (alternatives.length > 0) {
+        nextPad = alternatives[Math.floor(Math.random() * alternatives.length)];
+      }
     }
 
     this._pushPadHistory(nextPad);
@@ -165,11 +197,6 @@ export class RoundDirector {
     if (this.lastPadIds.length > 6) this.lastPadIds.shift();
   }
 
-  /**
-   * Called on every scheduled beat from AudioEngine.
-   * Spawns a cue targeting the NEXT beat (1 beat look-ahead) so the shrinking ring
-   * closes cleanly on the beat.
-   */
   onBeat({ beatIndex, barIndex, beatInBar, beatTimePerfMs, beatDurationMs }) {
     if (!this.active || this.paused || this.finished) return null;
 
@@ -195,7 +222,6 @@ export class RoundDirector {
       return null;
     }
 
-    // Target 1 beat ahead of this scheduled beat so telegraph ring closes right on beat
     const targetTimeMs = beatTimePerfMs + beatDurationMs;
     if (remainingSec * 1000 < beatDurationMs * 1.4) {
       return null;

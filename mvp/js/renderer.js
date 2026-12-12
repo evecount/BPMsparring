@@ -1,14 +1,14 @@
 /**
  * Canvas 2D Game & Debug Renderer.
  * Strict layer order:
- *  1. Letterboxed mirrored video + dim scrim
+ *  1. Letterboxed mirrored video (driven by live stream, not inference mode) + scrim
  *  2. Emoji particle bursts (under pads/cues so targets are never obscured)
- *  3. Persistent 6-pad ring
- *  4. Center counter & streak ring
+ *  3. Persistent 6-pad ring (spread clear of face/torso)
+ *  4. Center counter & streak ring (or Ready prompt)
  *  5. Active cues (bright pad + shrinking telegraph ring)
  *  6. Impact flashes & shockwave rings
- *  7. Wrist glows (predicted visual anchor; hidden when tracking lost)
- *  8. Optional Debug Overlay (coordinate grid, skeleton, trails, metrics)
+ *  7. Big fist markers + subtle ribbon trails + 150ms lost-state ring
+ *  8. Optional Debug Overlay (coordinate grid, 1:1 hit-circle outline, skeleton, telemetry)
  */
 export class GameRenderer {
   constructor(canvas, mapper, particles) {
@@ -17,8 +17,8 @@ export class GameRenderer {
     this.mapper = mapper;
     this.particles = particles;
 
-    this.padEffects = new Map(); // padId -> { flashEndMs, shockEndMs, shockStartMs, color }
-    this.popups = []; // { x, y, text, subText, color, startMs, endMs }
+    this.padEffects = new Map();
+    this.popups = [];
     this.counterPopEndMs = 0;
     this.shakeEndMs = 0;
     this.lastRenderMs = performance.now();
@@ -71,15 +71,18 @@ export class GameRenderer {
 
   render({
     video,
+    hasLiveVideo = false,
     frame,
     pads,
     activeCues = [],
     directorState = null,
     calibrationUi = null,
+    readyPrompt = '',
     shoulderCenter = { x: 0.5, y: 0.45 },
+    shoulderWidth = 0.22,
     calmMode = false,
     autoDegrade = false,
-    videoScrimAlpha = 0.32,
+    videoScrimAlpha = 0.28,
     debug = null,
     hitStats = null,
     nowMs = performance.now(),
@@ -104,21 +107,20 @@ export class GameRenderer {
       ctx.translate(sx, sy);
     }
 
-    // 1. Mirrored video in letterboxed rect + adjustable scrim
-    if (video && video.readyState >= 2 && frame.mode !== 'mouse') {
+    // 1. Live mirrored video driven by stream presence (never blocked by model loading)
+    if (hasLiveVideo && video && video.readyState >= 2) {
       ctx.save();
       ctx.translate(vRect.x + vRect.w, vRect.y);
       ctx.scale(-1, 1);
       ctx.drawImage(video, 0, 0, vRect.w, vRect.h);
       ctx.restore();
 
-      const alpha = autoDegrade ? Math.min(0.55, videoScrimAlpha + 0.08) : videoScrimAlpha;
+      const alpha = autoDegrade ? Math.min(0.5, videoScrimAlpha + 0.08) : videoScrimAlpha;
       if (alpha > 0.01) {
         ctx.fillStyle = `rgba(7, 11, 20, ${alpha})`;
         ctx.fillRect(vRect.x, vRect.y, vRect.w, vRect.h);
       }
     } else {
-      // Clean dark arena grid when in Mouse Test Mode or pre-camera
       const grad = ctx.createRadialGradient(
         vRect.x + vRect.w * 0.5,
         vRect.y + vRect.h * 0.45,
@@ -139,24 +141,32 @@ export class GameRenderer {
       this.particles.render(ctx);
     }
 
-    // Calibration targets (when calibrating)
+    // Calibration targets
     if (calibrationUi && calibrationUi.step !== 'IDLE' && calibrationUi.step !== 'DONE') {
       this._renderCalibrationOverlay(ctx, calibrationUi, frame, nowMs);
     }
 
-    // 3. Persistent 6-pad ring (dim ring always visible like the wall toy)
+    // 3. Persistent 6-pad ring
     const displayPads =
       calibrationUi && calibrationUi.step === 'CONFIRM' && calibrationUi.confirmPads
         ? calibrationUi.confirmPads
         : pads;
 
-    if (displayPads && (!calibrationUi || calibrationUi.step === 'CONFIRM' || calibrationUi.step === 'IDLE' || calibrationUi.step === 'DONE')) {
+    if (
+      displayPads &&
+      (!calibrationUi ||
+        calibrationUi.step === 'CONFIRM' ||
+        calibrationUi.step === 'IDLE' ||
+        calibrationUi.step === 'DONE')
+    ) {
       this._renderBasePads(ctx, displayPads, calibrationUi, nowMs);
     }
 
-    // 4. Center counter & streak (never overlaps pads)
+    // 4. Center counter / streak OR Ready prompt
     if (directorState && directorState.active) {
       this._renderCenterHud(ctx, shoulderCenter, directorState, nowMs);
+    } else if (readyPrompt) {
+      this._renderReadyCenterPrompt(ctx, vRect, readyPrompt);
     }
 
     // 5. Active cues + shrinking telegraph rings (always on top of particles)
@@ -170,12 +180,12 @@ export class GameRenderer {
     }
     this._renderPopups(ctx, nowMs);
 
-    // 7. Wrist glows (so player sees what the game sees)
-    this._renderWristGlows(ctx, frame);
+    // 7. Big fist markers + subtle ribbon trails + lost-state fade ring
+    this._renderFistMarkers(ctx, frame, shoulderWidth, calmMode, nowMs);
 
-    // 8. Debug overlay (Step 1 harness + A/B metrics)
+    // 8. Debug overlay
     if (debug && debug.enabled) {
-      this._renderDebugOverlay(ctx, vRect, frame, pads, debug, hitStats);
+      this._renderDebugOverlay(ctx, vRect, video, frame, displayPads, debug, hitStats);
     }
 
     ctx.restore();
@@ -187,9 +197,8 @@ export class GameRenderer {
         this._drawSkeleton(ctx, frame.pose, '#38bdf8', 0.55);
       }
       if (cal.step === 'FRAME') {
-        // Subtle framing guide box
-        const topLeft = this.mapper.normToCanvas(0.24, 0.12);
-        const botRight = this.mapper.normToCanvas(0.76, 0.90);
+        const topLeft = this.mapper.normToCanvas(0.20, 0.12);
+        const botRight = this.mapper.normToCanvas(0.80, 0.88);
         ctx.save();
         ctx.strokeStyle = cal.progress > 0.2 ? '#22c55e' : 'rgba(255,255,255,0.35)';
         ctx.lineWidth = 2.5;
@@ -207,11 +216,11 @@ export class GameRenderer {
     if (cal.step === 'REACH' && cal.activeDot) {
       const pt = this.mapper.normToCanvas(cal.activeDot.x, cal.activeDot.y);
       const pulse = 1 + 0.12 * Math.sin(nowMs * 0.008);
-      const r = this.mapper.normLenToPx(0.055) * pulse;
+      const r = this.mapper.normLenToPx(0.058) * pulse;
       const color = cal.activeDot.hand === 'left' ? '#00E5FF' : '#FF5722';
 
       ctx.save();
-      ctx.fillStyle = `${color}33`;
+      ctx.fillStyle = `${color}38`;
       ctx.strokeStyle = color;
       ctx.lineWidth = 4;
       ctx.beginPath();
@@ -220,7 +229,7 @@ export class GameRenderer {
       ctx.stroke();
 
       ctx.fillStyle = '#ffffff';
-      ctx.font = '700 16px Inter, system-ui, sans-serif';
+      ctx.font = '800 15px Inter, system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('TOUCH', pt.x, pt.y);
@@ -239,40 +248,61 @@ export class GameRenderer {
       const r = this.mapper.normLenToPx(pad.r);
       const fx = this.padEffects.get(pad.id);
       const isPop = fx && nowMs < fx.flashEndMs;
-      const scale = isPop ? 1.25 : 1.0;
-      const drawR = r * scale;
-
+      const drawR = r * (isPop ? 1.25 : 1.0);
       const isConfirmTarget = confirmPadId === pad.id;
 
       ctx.save();
+      if (pad.disabled) ctx.globalAlpha = 0.22;
+
       ctx.beginPath();
       ctx.arc(center.x, center.y, drawR, 0, Math.PI * 2);
-      ctx.fillStyle = isConfirmTarget ? `${pad.color}44` : 'rgba(15, 23, 42, 0.42)';
+      ctx.fillStyle = isConfirmTarget ? `${pad.color}48` : 'rgba(15, 23, 42, 0.36)';
       ctx.fill();
 
       ctx.lineWidth = isConfirmTarget ? 5 : 2.5;
-      ctx.strokeStyle = isConfirmTarget ? pad.color : `${pad.color}66`;
+      ctx.strokeStyle = isConfirmTarget ? pad.color : `${pad.color}70`;
       ctx.stroke();
 
-      // Inner target ring
       ctx.beginPath();
       ctx.arc(center.x, center.y, drawR * 0.72, 0, Math.PI * 2);
       ctx.lineWidth = 1.5;
-      ctx.strokeStyle = isConfirmTarget ? '#ffffffaa' : `${pad.color}30`;
+      ctx.strokeStyle = isConfirmTarget ? '#ffffffaa' : `${pad.color}34`;
       ctx.stroke();
 
-      // Big readable pad number + short label
-      ctx.fillStyle = isConfirmTarget ? '#ffffff' : 'rgba(241, 245, 249, 0.62)';
-      ctx.font = `800 ${Math.round(drawR * 0.56)}px Inter, system-ui, sans-serif`;
+      ctx.fillStyle = isConfirmTarget ? '#ffffff' : 'rgba(241, 245, 249, 0.72)';
+      ctx.font = `800 ${Math.round(drawR * 0.54)}px Inter, system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(String(pad.id), center.x, center.y - drawR * 0.08);
 
-      ctx.fillStyle = isConfirmTarget ? '#ffffff' : `${pad.color}aa`;
+      ctx.fillStyle = isConfirmTarget ? '#ffffff' : `${pad.color}cc`;
       ctx.font = `700 ${Math.max(10, Math.round(drawR * 0.21))}px Inter, system-ui, sans-serif`;
       ctx.fillText(pad.short, center.x, center.y + drawR * 0.42);
       ctx.restore();
     }
+  }
+
+  _renderReadyCenterPrompt(ctx, vRect, text) {
+    const cx = vRect.x + vRect.w * 0.5;
+    const cy = vRect.y + vRect.h * 0.14;
+    ctx.save();
+    ctx.font = '800 17px Inter, system-ui, sans-serif';
+    const tw = ctx.measureText(text).width;
+    const pw = tw + 34;
+    const ph = 36;
+    ctx.fillStyle = 'rgba(7, 11, 20, 0.72)';
+    ctx.strokeStyle = 'rgba(0, 229, 255, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(cx - pw * 0.5, cy - ph * 0.5, pw, ph, 999);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, cx, cy + 1);
+    ctx.restore();
   }
 
   _renderCenterHud(ctx, shoulderCenter, state, nowMs) {
@@ -283,13 +313,11 @@ export class GameRenderer {
     ctx.translate(c.x, c.y);
     ctx.scale(popScale, popScale);
 
-    // Subtle dark backing pill so counter pops off video
-    ctx.fillStyle = 'rgba(7, 11, 20, 0.55)';
+    ctx.fillStyle = 'rgba(7, 11, 20, 0.52)';
     ctx.beginPath();
-    ctx.arc(0, 0, 58, 0, Math.PI * 2);
+    ctx.arc(0, 0, 56, 0, Math.PI * 2);
     ctx.fill();
 
-    // Big central hit/score counter (like the wall-mounted toy)
     ctx.fillStyle = '#ffffff';
     ctx.font = '900 36px Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
@@ -325,17 +353,15 @@ export class GameRenderer {
       const totalSpan = Math.max(120, cue.targetTimeMs - cue.spawnTimeMs);
       const progress = Math.max(0, Math.min(1.4, (nowMs - cue.spawnTimeMs) / totalSpan));
 
-      // Lit pad glow
       ctx.save();
       ctx.beginPath();
       ctx.arc(center.x, center.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = `${pad.color}55`;
+      ctx.fillStyle = `${pad.color}58`;
       ctx.fill();
       ctx.lineWidth = 4.5;
       ctx.strokeStyle = pad.color;
       ctx.stroke();
 
-      // Shrinking telegraph ring closing from 2.15x -> 1.0x onto the beat
       const ringScale = Math.max(0.88, 2.15 - progress * 1.15);
       ctx.beginPath();
       ctx.arc(center.x, center.y, r * ringScale, 0, Math.PI * 2);
@@ -344,7 +370,6 @@ export class GameRenderer {
       ctx.globalAlpha = progress > 1.05 ? Math.max(0.25, 1.35 - progress) : 0.95;
       ctx.stroke();
 
-      // Bold number on top
       ctx.globalAlpha = 1;
       ctx.fillStyle = '#ffffff';
       ctx.font = `900 ${Math.round(r * 0.6)}px Inter, system-ui, sans-serif`;
@@ -366,7 +391,6 @@ export class GameRenderer {
       const center = this.mapper.normToCanvas(pad.x, pad.y);
       const r = this.mapper.normLenToPx(pad.r);
 
-      // 50ms crisp white impact flash
       if (nowMs < fx.flashEndMs) {
         ctx.save();
         ctx.beginPath();
@@ -376,8 +400,10 @@ export class GameRenderer {
         ctx.restore();
       }
 
-      // 250ms expanding shockwave ring
-      const t = Math.max(0, Math.min(1, (nowMs - fx.shockStartMs) / (fx.shockEndMs - fx.shockStartMs)));
+      const t = Math.max(
+        0,
+        Math.min(1, (nowMs - fx.shockStartMs) / (fx.shockEndMs - fx.shockStartMs))
+      );
       ctx.save();
       ctx.beginPath();
       ctx.arc(center.x, center.y, r * (1.05 + t * 0.95), 0, Math.PI * 2);
@@ -416,36 +442,77 @@ export class GameRenderer {
     }
   }
 
-  _renderWristGlows(ctx, frame) {
-    const drawFist = (wrist, color, label) => {
-      if (!wrist) return;
-      const pt = this.mapper.normToCanvas(wrist.predX, wrist.predY);
-      const r = Math.max(14, this.mapper.normLenToPx(0.018));
+  _renderFistMarkers(ctx, frame, shoulderWidth, calmMode, nowMs) {
+    // Scale fist markers generously so they read cleanly from 2.5m away
+    const baseR = Math.max(22, Math.min(42, this.mapper.normLenToPx((shoulderWidth || 0.22) * 0.125)));
 
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, r * 1.45, 0, Math.PI * 2);
-      ctx.fillStyle = `${color}30`;
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = `${color}cc`;
-      ctx.fill();
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = '#ffffff';
-      ctx.stroke();
-
-      ctx.fillStyle = '#070b14';
-      ctx.font = '900 11px Inter, system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, pt.x, pt.y);
-      ctx.restore();
+    const drawRibbon = (trail, color) => {
+      if (calmMode || !trail || trail.length < 2) return;
+      for (let i = 1; i < trail.length; i += 1) {
+        const prev = this.mapper.normToCanvas(trail[i - 1].x, trail[i - 1].y);
+        const curr = this.mapper.normToCanvas(trail[i].x, trail[i].y);
+        const frac = i / trail.length;
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = frac * 0.38;
+        ctx.lineWidth = Math.max(2, baseR * 0.55 * frac);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(prev.x, prev.y);
+        ctx.lineTo(curr.x, curr.y);
+        ctx.stroke();
+        ctx.restore();
+      }
     };
 
-    drawFist(frame.leftWrist, '#00E5FF', 'L');
-    drawFist(frame.rightWrist, '#FF5722', 'R');
+    const drawFist = (wrist, lastSeen, trail, color, label) => {
+      if (wrist) {
+        drawRibbon(trail, color);
+        const pt = this.mapper.normToCanvas(wrist.predX, wrist.predY);
+
+        ctx.save();
+        // Outer high-visibility halo
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, baseR * 1.45, 0, Math.PI * 2);
+        ctx.fillStyle = `${color}2b`;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = `${color}88`;
+        ctx.stroke();
+
+        // Bold solid fist disc
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, baseR, 0, Math.PI * 2);
+        ctx.fillStyle = `${color}dd`;
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+
+        ctx.fillStyle = '#070b14';
+        ctx.font = `900 ${Math.round(baseR * 0.72)}px Inter, system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, pt.x, pt.y + 1);
+        ctx.restore();
+      } else if (lastSeen && nowMs - lastSeen.ms <= 160) {
+        // Brief lost-tracking dashed ring fade so player knows immediately
+        const fade = 1 - (nowMs - lastSeen.ms) / 160;
+        const pt = this.mapper.normToCanvas(lastSeen.x, lastSeen.y);
+        ctx.save();
+        ctx.globalAlpha = fade * 0.75;
+        ctx.setLineDash([5, 5]);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, baseR * 1.15, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    };
+
+    drawFist(frame.leftWrist, frame.lastSeen?.left, frame.trails?.left, '#00E5FF', 'L');
+    drawFist(frame.rightWrist, frame.lastSeen?.right, frame.trails?.right, '#FF5722', 'R');
   }
 
   _drawSkeleton(ctx, pose, color, alpha = 0.75) {
@@ -476,8 +543,7 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  _renderDebugOverlay(ctx, vRect, frame, pads, debug, hitStats) {
-    // Coordinate grid (0.1 steps) + PLAYER LEFT / PLAYER RIGHT verification banners
+  _renderDebugOverlay(ctx, vRect, video, frame, pads, debug, hitStats) {
     if (debug.showGrid) {
       ctx.save();
       ctx.lineWidth = 1;
@@ -503,7 +569,6 @@ export class GameRenderer {
         ctx.fillText(f.toFixed(1), vRect.x + 4, py - 3);
       }
 
-      // Left / Right side banners to confirm no mirror inversion (keep clear of top HUD bar & sidebars)
       const bannerY = Math.max(vRect.y + 34, 84);
       const leftEdge = debug.leftInset ? Math.max(vRect.x + 16, debug.leftInset) : vRect.x + 16;
       const rightEdge = debug.rightInset
@@ -519,7 +584,6 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // Skeleton or Hand landmarks
     if (frame.pose) {
       this._drawSkeleton(ctx, frame.pose, '#22c55e', 0.85);
     }
@@ -537,7 +601,6 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // Wrist trails (raw hollow vs filtered solid)
     if (debug.showTrails) {
       const drawTrail = (trail, wrist, color) => {
         if (trail.length >= 2) {
@@ -575,24 +638,27 @@ export class GameRenderer {
       drawTrail(frame.trails.right, frame.rightWrist, '#FF5722');
     }
 
-    // Pad coordinates readout
+    // 1:1 Aspect-corrected true hit-circle outline + coordinates
     if (pads && debug.showGrid) {
       ctx.save();
       ctx.font = '600 10px monospace';
-      ctx.fillStyle = 'rgba(226,232,240,0.8)';
       for (const pad of Object.values(pads)) {
         const c = this.mapper.normToCanvas(pad.x, pad.y);
         const r = this.mapper.normLenToPx(pad.r);
-        ctx.fillText(
-          `(${pad.x.toFixed(2)},${pad.y.toFixed(2)})`,
-          c.x - 28,
-          c.y + r + 13
-        );
+        ctx.strokeStyle = '#4ade80';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(226,232,240,0.85)';
+        ctx.fillText(`(${pad.x.toFixed(2)},${pad.y.toFixed(2)})`, c.x - 28, c.y + r + 13);
       }
       ctx.restore();
     }
 
-    // Compact live telemetry badge top-left inside videoRect
     const m = debug.metrics;
     const lines = [
       `TRACKER: ${m.mode.toUpperCase()} (${m.delegate})`,
@@ -614,7 +680,7 @@ export class GameRenderer {
     ctx.lineWidth = 1;
     const bx = debug.leftInset ? Math.max(vRect.x + 14, debug.leftInset) : vRect.x + 14;
     const by = Math.max(vRect.y + 46, 98);
-    const bw = 330;
+    const bw = 344;
     const bh = 18 + lines.length * 16;
     ctx.fillRect(bx, by, bw, bh);
     ctx.strokeRect(bx, by, bw, bh);

@@ -1,4 +1,4 @@
-export const BUILD_STAMP = 'MVP v0.1 • 2026-12-12';
+export const BUILD_STAMP = 'MVP v0.2 • 2026-12-12';
 
 export const MEDIAPIPE_VERSION = '0.10.14';
 export const MEDIAPIPE_BUNDLE_URL =
@@ -15,6 +15,7 @@ export const ROUND_DURATION_SEC = 180;
 export const TIMING = {
   PERFECT_MS: 180,
   GOOD_MS: 350,
+  EARLY_OPEN_MS: 380,
   LATE_GRACE_MS: 420,
   LATENCY_OFFSET_MS: 80,
 };

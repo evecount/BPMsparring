@@ -1,4 +1,14 @@
 /**
+ * Aspect-corrected distance in width-normalized space.
+ * Since pad radii are scaled by videoRect.w, dividing dy by aspect (w / h)
+ * ensures hit circles and pixel circles match 1:1 on 16:9, 4:3, or any aspect.
+ */
+export function aspectDist(x1, y1, x2, y2, aspect = 16 / 9) {
+  const safeAspect = Math.max(0.2, aspect || 16 / 9);
+  return Math.hypot(x2 - x1, (y2 - y1) / safeAspect);
+}
+
+/**
  * Unified letterboxed coordinate space between camera video and canvas UI.
  * Avoids object-fit: cover cropping so landmarks and drawn pads never drift.
  */
@@ -8,6 +18,7 @@ export class ViewportMapper {
     this.canvasHeight = 720;
     this.videoWidth = 1280;
     this.videoHeight = 720;
+    this.aspect = 16 / 9;
     this.videoRect = { x: 0, y: 0, w: 1280, h: 720 };
   }
 
@@ -16,8 +27,9 @@ export class ViewportMapper {
     this.canvasHeight = Math.max(1, canvasHeight);
     this.videoWidth = Math.max(1, videoWidth || 1280);
     this.videoHeight = Math.max(1, videoHeight || 720);
+    this.aspect = this.videoWidth / this.videoHeight;
 
-    const videoAspect = this.videoWidth / this.videoHeight;
+    const videoAspect = this.aspect;
     const canvasAspect = this.canvasWidth / this.canvasHeight;
 
     let w;
@@ -56,5 +68,9 @@ export class ViewportMapper {
 
   normLenToPx(nLen) {
     return nLen * this.videoRect.w;
+  }
+
+  dist(x1, y1, x2, y2) {
+    return aspectDist(x1, y1, x2, y2, this.aspect);
   }
 }

@@ -16,7 +16,7 @@
       <canvas id="game-canvas"></canvas>
     </div>
 
-    <!-- Top HUD Bar (shown in ready / calibrating / playing) -->
+    <!-- Minimal Top HUD Bar (fades quietly during active play) -->
     <header id="top-bar" class="top-bar hidden">
       <div class="hud-group">
         <span class="brand-chip">BPMsparring</span>
@@ -28,19 +28,16 @@
       </div>
 
       <div class="hud-group">
-        <button id="btn-switch-webcam" class="mini primary hidden" type="button">Turn On Webcam</button>
-        <button id="btn-options-toggle" class="mini" type="button">Options (O)</button>
         <button id="btn-pause" class="mini hidden" type="button">Pause</button>
-        <button id="btn-debug-toggle" class="mini" type="button">Debug (D)</button>
-        <button id="btn-stop-camera" class="mini danger" type="button">Stop Camera</button>
+        <button id="btn-options-toggle" class="mini" type="button">⚙ Settings</button>
       </div>
     </header>
 
-    <!-- Left Options Sidebar -->
-    <aside id="options-sidebar" class="sidebar-left hidden" aria-label="Game Options">
+    <!-- Quiet Corner Settings Drawer (closed by default) -->
+    <aside id="options-sidebar" class="sidebar-left hidden" aria-label="Game Settings">
       <div class="sidebar-header">
-        <h3>Options</h3>
-        <button id="btn-options-close" class="mini" type="button" title="Collapse Options">Hide</button>
+        <h3>Settings</h3>
+        <button id="btn-options-close" class="mini" type="button" title="Close Settings">Done</button>
       </div>
 
       <div class="section-label">Intensity</div>
@@ -63,12 +60,16 @@
         </div>
       </div>
 
-      <div class="section-label">Accessibility &amp; Comfort</div>
+      <div class="section-label">Play Space &amp; Comfort</div>
       <div class="sidebar-stack">
-        <label class="toggle-chip">
-          <input id="opt-seated" type="checkbox" />
-          <span>Seated / Low-Impact</span>
-        </label>
+        <div class="bpm-control" style="justify-content: space-between; width: 100%; padding: 4px 8px;">
+          <span style="font-size: 12px; color: var(--muted);">Layout:</span>
+          <div class="hud-group" style="gap: 4px;">
+            <button id="opt-desk-auto" class="mini active" type="button">Auto</button>
+            <button id="opt-desk-desk" class="mini" type="button">Desk</button>
+            <button id="opt-desk-stand" class="mini" type="button">Stand</button>
+          </div>
+        </div>
         <label class="toggle-chip">
           <input id="opt-calm" type="checkbox" />
           <span>Calm Mode (no burst/shake)</span>
@@ -81,48 +82,44 @@
             <button id="opt-arm-right" class="mini" type="button">R</button>
           </div>
         </div>
-      </div>
-
-      <div class="section-label">Webcam View</div>
-      <div class="bpm-control" style="justify-content: space-between; width: 100%; padding: 4px 8px;">
-        <span style="font-size: 12px; color: var(--muted);">Dim:</span>
-        <div class="hud-group" style="gap: 4px;">
-          <button id="opt-dim-bright" class="mini" type="button">Bright</button>
-          <button id="opt-dim-balanced" class="mini active" type="button">Balanced</button>
-          <button id="opt-dim-dark" class="mini" type="button">Dark</button>
+        <div class="bpm-control" style="justify-content: space-between; width: 100%; padding: 4px 8px;">
+          <span style="font-size: 12px; color: var(--muted);">Cam Dim:</span>
+          <div class="hud-group" style="gap: 4px;">
+            <button id="opt-dim-bright" class="mini" type="button">Bright</button>
+            <button id="opt-dim-balanced" class="mini active" type="button">Mid</button>
+            <button id="opt-dim-dark" class="mini" type="button">Dark</button>
+          </div>
         </div>
       </div>
 
-      <div class="section-label">Setup</div>
+      <div class="section-label">Session</div>
       <div class="sidebar-stack">
         <button id="btn-sidebar-calibrate" type="button">Calibrate Reach (15s)</button>
-        <button id="btn-sidebar-home" type="button">Back to Start</button>
+        <button id="btn-debug-toggle" type="button">Developer Debug (D)</button>
+        <button id="btn-stop-camera" class="danger" type="button">Stop Camera</button>
       </div>
     </aside>
 
-    <!-- Quick-Start Dock (shown over live webcam on ready stage) -->
+    <!-- Quiet Bottom Ready Pill (player can also just punch ANY pad to start) -->
     <section id="ready-dock" class="ready-dock hidden">
       <div class="ready-dock-buttons">
-        <button id="btn-quick-start" class="primary" type="button">Quick Start Round (3:00)</button>
-        <button id="btn-start-calibrate" type="button">Calibrate Reach (15s)</button>
-      </div>
-      <div class="ready-dock-hint">
-        Stand ~2 m back — test-punch any pad right now, or hit Quick Start!
+        <button id="btn-quick-start" class="primary" type="button">Start Round (3:00)</button>
+        <button id="btn-start-calibrate" type="button">Calibrate (15s)</button>
       </div>
       <div id="ready-error" class="error-banner hidden" style="margin-top: 4px; width: 100%;"></div>
     </section>
 
     <!-- Calibration Banner -->
     <section id="cal-banner" class="cal-banner hidden" aria-live="polite">
-      <div id="cal-title" class="cal-title">Stand back until your head and hips are in frame.</div>
+      <div id="cal-title" class="cal-title">Face your camera with shoulders in frame.</div>
       <div id="cal-sub" class="cal-sub">Hold steady for 1 second.</div>
       <div class="progress-track">
         <div id="cal-progress-fill" class="progress-fill"></div>
       </div>
       <div class="cal-actions">
-        <span style="font-size: 12px; color: var(--muted);">15-second setup • stored locally only</span>
+        <span style="font-size: 12px; color: var(--muted);">Stored locally only</span>
         <div class="hud-group">
-          <button id="btn-cal-skip" class="mini" type="button">Use Current / Next</button>
+          <button id="btn-cal-skip" class="mini" type="button">Next / Skip</button>
           <button id="btn-cal-cancel" class="mini" type="button">Back</button>
         </div>
       </div>
@@ -140,9 +137,12 @@
       </div>
     </div>
 
-    <!-- Right Debug Sidebar (Steps 1-3 A/B Harness) -->
-    <aside id="debug-drawer" class="debug-drawer hidden" aria-label="Debug Harness">
-      <h3>Debug &amp; A/B Harness</h3>
+    <!-- Developer Debug Drawer (hidden behind Settings / D key) -->
+    <aside id="debug-drawer" class="debug-drawer hidden" aria-label="Developer Debug">
+      <div class="sidebar-header">
+        <h3>Debug &amp; A/B Harness</h3>
+        <button id="btn-debug-close" class="mini" type="button">Hide</button>
+      </div>
       <div class="debug-row">
         <span style="color: var(--muted);">Tracker:</span>
         <button id="dbg-mode-pose" class="mini active" type="button">Pose Lite</button>
@@ -155,46 +155,45 @@
         <button id="dbg-res-480" class="mini" type="button">640×480</button>
       </div>
       <div class="debug-row">
-        <button id="dbg-toggle-grid" class="mini active" type="button">Grid: On</button>
+        <button id="dbg-toggle-grid" class="mini active" type="button">Grid + Hit Circle: On</button>
         <button id="dbg-toggle-trails" class="mini active" type="button">Trails: On</button>
       </div>
       <div class="debug-row">
         <button id="dbg-toggle-freepunch" class="mini" type="button">10-Punch Free Test: Off</button>
         <button id="dbg-reset-stats" class="mini" type="button">Reset Stats</button>
       </div>
-      <div style="font-size: 11px; color: var(--muted); line-height: 1.4;">
-        Verify Left hand stays on LEFT (<code>nx &lt; 0.5</code>) and Right hand on RIGHT (<code>nx &gt; 0.5</code>).
-        In Mouse mode, hold <code>Shift</code> to flip active hand.
+      <div id="debug-error" class="error-banner hidden" style="margin-top: 6px; font-size: 11.5px;"></div>
+      <div style="font-size: 11px; color: var(--muted); line-height: 1.4; margin-top: 6px;">
+        Green dashed circle = true 1:1 hit area. Left hand stays on LEFT (<code>nx &lt; 0.5</code>), Right on RIGHT (<code>nx &gt; 0.5</code>).
       </div>
     </aside>
 
-    <!-- First Window: Clean Camera Permission Prompt -->
+    <!-- First Window: One Button, One Plain Privacy Line -->
     <main id="landing-screen" class="overlay-screen">
       <div class="card card-compact">
         <h1>BPMsparring</h1>
         <p class="pitch">
           <strong>The wall-mounted musical boxing machine, with no machine.</strong>
-          Turn on your facing camera, stand back, and hit the six lit pads on the beat.
         </p>
 
         <div class="cta-col">
           <button id="btn-allow-camera" class="primary cta-hero" type="button">
             Allow Facing Camera to Start Game
           </button>
-          <button id="btn-mouse-mode" class="link-btn" type="button">
-            No webcam? Try Mouse Test Mode
-          </button>
+          <p class="privacy-line">
+            Nothing is recorded or uploaded. It all runs on your device.
+          </p>
         </div>
 
         <div id="landing-error" class="error-banner hidden"></div>
 
         <div class="safety-box">
-          <strong>Privacy &amp; Safety:</strong> Camera and audio never leave this browser (vision model loads from CDN and runs locally; nothing is recorded or uploaded). Clear space around you, keep soft knees, <strong>never punch toward the screen</strong>, and stop if dizzy or in pain.
+          Clear space around you, keep soft knees, <strong>never punch toward the screen</strong>, and stop if dizzy or in pain. Vision model loads from CDN locally.
         </div>
 
         <div class="build-stamp">
-          <span id="build-stamp-text">MVP v0.1</span>
-          <span>Live Webcam • Quick Start</span>
+          <span id="build-stamp-text">MVP v0.2</span>
+          <span>Live Webcam • One-Click Play</span>
         </div>
       </div>
     </main>

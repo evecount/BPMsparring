@@ -67,7 +67,7 @@ body {
   cursor: crosshair;
 }
 
-/* Top HUD bar */
+/* Top HUD bar (fades quietly during active play) */
 .top-bar {
   position: fixed;
   top: 12px;
@@ -84,6 +84,15 @@ body {
   border: 1px solid var(--border);
   border-radius: 12px;
   backdrop-filter: blur(8px);
+  transition: opacity 0.35s ease;
+}
+
+.top-bar.faded {
+  opacity: 0.22;
+}
+
+.top-bar:hover {
+  opacity: 1 !important;
 }
 
 .hud-group {
@@ -262,9 +271,16 @@ button.mini {
 
 .cta-hero {
   width: 100%;
-  padding: 15px 22px;
-  font-size: 16px;
+  padding: 16px 22px;
+  font-size: 16.5px;
   border-radius: 12px;
+}
+
+.privacy-line {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: #e2e8f0;
+  font-weight: 500;
 }
 
 .link-btn {

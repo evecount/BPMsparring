@@ -76,12 +76,12 @@ export class AudioEngine {
     this.isRestBar = Boolean(isRest);
   }
 
-  startBeats(bpm, onBeat) {
+  startBeats(bpm, onBeat, { resumeBeatIndex = 0 } = {}) {
     this.init();
     this.stopBeats();
     this.setBpm(bpm);
     this.onBeatCallback = onBeat || null;
-    this.beatIndex = 0;
+    this.beatIndex = resumeBeatIndex;
     this.isRunning = true;
     this.nextBeatAudioTime = this.ctx.currentTime + 0.08;
     this.schedulerTimer = setInterval(() => this._scheduleLoop(), this.scheduleIntervalMs);

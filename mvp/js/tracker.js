@@ -22,12 +22,14 @@ export class VisionTracker {
     this.stream = null;
     this.running = false;
     this.inFlight = false;
+    this.hasCompletedInference = false;
     this.lastTimestampMs = 0;
     this.lastVideoTime = -1;
     this.rvfcId = null;
 
     this.leftFilter = new WristFilter();
     this.rightFilter = new WristFilter();
+    this.lastSeen = { left: null, right: null };
     this.mouseActiveHand = 'auto'; // 'auto' | 'left' | 'right'
     this.mouseState = {
       active: false,
@@ -65,6 +67,7 @@ export class VisionTracker {
       hasTracking: false,
       leftWrist: null,
       rightWrist: null,
+      lastSeen: { left: null, right: null },
       pose: null,
       rawHands: [],
       trails: {
@@ -72,6 +75,10 @@ export class VisionTracker {
         right: [],
       },
     };
+  }
+
+  hasLiveStream() {
+    return Boolean(this.stream && this.video && this.video.srcObject && this.video.readyState >= 2);
   }
 
   _pushTrail(side, pt) {
@@ -249,15 +256,17 @@ export class VisionTracker {
   }
 
   async setMode(mode) {
-    this.mode = mode;
-    this.metrics.mode = mode;
-    this.leftFilter.reset();
-    this.rightFilter.reset();
-    this.latestFrame.trails.left = [];
-    this.latestFrame.trails.right = [];
     if (mode !== 'mouse') {
       await this.ensureModel(mode);
     }
+    this.mode = mode;
+    this.metrics.mode = mode;
+    this.hasCompletedInference = false;
+    this.leftFilter.reset();
+    this.rightFilter.reset();
+    this.lastSeen = { left: null, right: null };
+    this.latestFrame.trails.left = [];
+    this.latestFrame.trails.right = [];
   }
 
   setMouseNorm(nx, ny, shiftHeld = false) {
@@ -388,9 +397,11 @@ export class VisionTracker {
       if (this.mode === 'pose') {
         const res = this.poseLandmarker.detectForVideo(this.video, ts);
         this._consumePoseResult(res, ts);
+        this.hasCompletedInference = true;
       } else if (this.mode === 'hand') {
         const res = this.handLandmarker.detectForVideo(this.video, ts);
         this._consumeHandResult(res, ts);
+        this.hasCompletedInference = true;
       }
 
       const infMs = performance.now() - t0;
@@ -439,20 +450,53 @@ export class VisionTracker {
     const rightElbow = mirror(14);
     const leftWristRaw = mirror(15);
     const rightWristRaw = mirror(16);
+    const leftPinky = lms[17] ? mirror(17) : null;
+    const rightPinky = lms[18] ? mirror(18) : null;
+    const leftIndex = lms[19] ? mirror(19) : null;
+    const rightIndex = lms[20] ? mirror(20) : null;
+    const leftThumb = lms[21] ? mirror(21) : null;
+    const rightThumb = lms[22] ? mirror(22) : null;
     const leftHip = mirror(23);
     const rightHip = mirror(24);
+
+    // Extrapolate fist center from wrist toward fingers/knuckles so big fist markers
+    // sit on the player's actual striking fist rather than back at the cuff.
+    const computeFistCenter = (wrist, elbow, index, pinky, thumb) => {
+      let fx = wrist.x;
+      let fy = wrist.y;
+      if (index && pinky && index.visibility >= 0.35 && pinky.visibility >= 0.35) {
+        const mx = (index.x + pinky.x) * 0.5;
+        const my = (index.y + pinky.y) * 0.5;
+        fx = 0.65 * mx + 0.35 * wrist.x;
+        fy = 0.65 * my + 0.35 * wrist.y;
+      } else if (thumb && thumb.visibility >= 0.35) {
+        fx = 0.55 * thumb.x + 0.45 * wrist.x;
+        fy = 0.55 * thumb.y + 0.45 * wrist.y;
+      } else if (elbow && elbow.visibility >= 0.35) {
+        fx = wrist.x + 0.28 * (wrist.x - elbow.x);
+        fy = wrist.y + 0.28 * (wrist.y - elbow.y);
+      }
+      return {
+        x: Math.min(1, Math.max(0, fx)),
+        y: Math.min(1, Math.max(0, fy)),
+      };
+    };
 
     let leftWrist = null;
     let rightWrist = null;
     if (leftWristRaw.visibility >= 0.3) {
-      leftWrist = this.leftFilter.update(leftWristRaw.x, leftWristRaw.y, ts);
+      const fistL = computeFistCenter(leftWristRaw, leftElbow, leftIndex, leftPinky, leftThumb);
+      leftWrist = this.leftFilter.update(fistL.x, fistL.y, ts);
+      this.lastSeen.left = { x: leftWrist.predX, y: leftWrist.predY, ms: ts };
     } else {
       this.leftFilter.reset();
       prevTrails.left = [];
     }
 
     if (rightWristRaw.visibility >= 0.3) {
-      rightWrist = this.rightFilter.update(rightWristRaw.x, rightWristRaw.y, ts);
+      const fistR = computeFistCenter(rightWristRaw, rightElbow, rightIndex, rightPinky, rightThumb);
+      rightWrist = this.rightFilter.update(fistR.x, fistR.y, ts);
+      this.lastSeen.right = { x: rightWrist.predX, y: rightWrist.predY, ms: ts };
     } else {
       this.rightFilter.reset();
       prevTrails.right = [];
@@ -478,6 +522,10 @@ export class VisionTracker {
       hasTracking: hasShoulders || Boolean(leftWrist || rightWrist),
       leftWrist,
       rightWrist,
+      lastSeen: {
+        left: this.lastSeen.left ? { ...this.lastSeen.left } : null,
+        right: this.lastSeen.right ? { ...this.lastSeen.right } : null,
+      },
       pose: {
         nose,
         leftShoulder,
@@ -640,8 +688,10 @@ export class VisionTracker {
 
   stopCamera() {
     this.stopCameraOnly();
+    this.hasCompletedInference = false;
     this.leftFilter.reset();
     this.rightFilter.reset();
+    this.lastSeen = { left: null, right: null };
     this.latestFrame = this._emptyFrame(performance.now());
   }
 }
