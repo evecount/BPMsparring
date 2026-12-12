@@ -599,6 +599,9 @@ export class GameRenderer {
       `VIDEO: ${m.videoWidth}x${m.videoHeight} | FPS: ${m.fps}`,
       `INFER: ${m.inferenceMsAvg}ms avg / ${m.inferenceMsPeak}ms peak${m.autoDegrade ? ' [AUTO-DEGRADE]' : ''}`,
     ];
+    if (m.mode !== 'mouse') {
+      lines.push(`CAM: ${m.cameraLabel || 'none'} (rs=${video ? video.readyState : 0})`);
+    }
     if (hitStats) {
       lines.push(
         `HITS: ${hitStats.sweptHits} swept / ${hitStats.pointHits} pt (${hitStats.tunnelCatches} tunnel-saved)`

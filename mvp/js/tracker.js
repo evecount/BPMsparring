@@ -47,6 +47,7 @@ export class VisionTracker {
       autoDegrade: false,
       videoWidth: 1280,
       videoHeight: 720,
+      cameraLabel: '',
       delegate: 'GPU',
       mode: 'pose',
     };
@@ -174,20 +175,53 @@ export class VisionTracker {
     this.stopCameraOnly();
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          width: { ideal: resolution.width },
-          height: { ideal: resolution.height },
-          frameRate: { ideal: 30, max: 60 },
-          facingMode: 'user',
-        },
-        audio: false,
-      });
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            width: { ideal: resolution.width },
+            height: { ideal: resolution.height },
+            frameRate: { ideal: 30 },
+            facingMode: { ideal: 'user' },
+          },
+          audio: false,
+        });
+      } catch (constraintErr) {
+        const name = constraintErr && constraintErr.name;
+        if (
+          name === 'OverconstrainedError' ||
+          name === 'ConstraintNotSatisfiedError' ||
+          name === 'NotFoundError'
+        ) {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false,
+          });
+        } else {
+          throw constraintErr;
+        }
+      }
 
       this.stream = stream;
+      const track = stream.getVideoTracks()[0];
+      this.metrics.cameraLabel = (track && track.label) || 'default';
+
       videoEl.srcObject = stream;
       videoEl.playsInline = true;
       videoEl.muted = true;
+      if (videoEl.readyState < 1) {
+        await new Promise((resolve) => {
+          const onMeta = () => {
+            videoEl.removeEventListener('loadedmetadata', onMeta);
+            resolve();
+          };
+          videoEl.addEventListener('loadedmetadata', onMeta);
+          setTimeout(() => {
+            videoEl.removeEventListener('loadedmetadata', onMeta);
+            resolve();
+          }, 1500);
+        });
+      }
       await videoEl.play();
 
       this.metrics.videoWidth = videoEl.videoWidth || resolution.width;
@@ -195,12 +229,13 @@ export class VisionTracker {
       this.running = true;
       this._scheduleNextVideoFrame();
     } catch (err) {
+      const detail = `[${(err && err.name) || 'Error'}: ${(err && err.message) || String(err)}]`;
       if (err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')) {
-        this.cameraError = 'Camera permission was denied. Allow webcam access in the address bar or use Mouse Test Mode.';
+        this.cameraError = `Camera permission was denied. Allow webcam access in the address bar or use Mouse Test Mode. ${detail}`;
       } else if (err && (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError')) {
-        this.cameraError = 'No webcam was found on this device. Connect a camera or use Mouse Test Mode.';
+        this.cameraError = `No webcam was found on this device. Connect a camera or use Mouse Test Mode. ${detail}`;
       } else {
-        this.cameraError = 'Could not start webcam. Another app may be using it, or you can try Mouse Test Mode.';
+        this.cameraError = `Could not start webcam. Another app may be using it, or you can try Mouse Test Mode. ${detail}`;
       }
       throw err;
     }
