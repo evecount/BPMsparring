@@ -1,9 +1,10 @@
 import { AudioEngine } from './audio.js';
 import { CalibrationManager, isDeskLayout } from './calibration.js';
 import { RoundDirector } from './choreography.js';
-import { BUILD_STAMP, INTENSITIES } from './config.js';
+import { BUILD_STAMP, INTENSITIES, PLAY_MODES } from './config.js';
 import { ViewportMapper } from './coords.js';
 import { HitDetector } from './hit-detection.js';
+import { MusicSyncEngine } from './music-sync.js';
 import { EmojiParticleSystem } from './particles.js';
 import { GameRenderer } from './renderer.js';
 import { VisionTracker } from './tracker.js';
@@ -28,6 +29,16 @@ const el = {
 
   optionsSidebar: document.getElementById('options-sidebar'),
   btnOptionsClose: document.getElementById('btn-options-close'),
+  optModeSparring: document.getElementById('opt-mode-sparring'),
+  optModeFlow: document.getElementById('opt-mode-flow'),
+  playModeHint: document.getElementById('playmode-hint'),
+  optMusicTab: document.getElementById('opt-music-tab'),
+  optMusicMic: document.getElementById('opt-music-mic'),
+  optMusicFile: document.getElementById('opt-music-file'),
+  optMusicBuiltin: document.getElementById('opt-music-builtin'),
+  musicFileInput: document.getElementById('music-file-input'),
+  btnTapBeat: document.getElementById('btn-tap-beat'),
+  musicStatusLine: document.getElementById('music-status-line'),
   intensityPills: document.getElementById('intensity-pills'),
   hudBpm: document.getElementById('hud-bpm'),
   btnBpmDown: document.getElementById('btn-bpm-down'),
@@ -104,10 +115,12 @@ const tracker = new VisionTracker();
 const calibration = new CalibrationManager();
 const hitDetector = new HitDetector();
 const audio = new AudioEngine();
+const musicSync = new MusicSyncEngine();
 const director = new RoundDirector();
 
 const state = {
   screen: 'landing', // 'landing' | 'ready' | 'calibrating' | 'playing' | 'end'
+  playMode: 'sparring', // 'sparring' | 'flow'
   intensity: 'normal',
   deskMode: 'auto', // 'auto' | 'desk' | 'standing'
   oneArm: 'off',
@@ -134,6 +147,7 @@ function loadSavedSettings() {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return;
     const s = JSON.parse(raw);
+    if (s.playMode && PLAY_MODES[s.playMode]) state.playMode = s.playMode;
     if (s.intensity && INTENSITIES[s.intensity]) state.intensity = s.intensity;
     if (['auto', 'desk', 'standing'].includes(s.deskMode)) state.deskMode = s.deskMode;
     if (['off', 'left', 'right'].includes(s.oneArm)) state.oneArm = s.oneArm;
@@ -152,6 +166,7 @@ function saveSettings() {
     localStorage.setItem(
       SETTINGS_STORAGE_KEY,
       JSON.stringify({
+        playMode: state.playMode,
         intensity: state.intensity,
         deskMode: state.deskMode,
         oneArm: state.oneArm,
@@ -171,6 +186,12 @@ function applySavedSettingsToControls() {
   for (const b of el.intensityPills.querySelectorAll('button')) {
     b.classList.toggle('active', b.dataset.intensity === state.intensity);
   }
+  el.optModeSparring.classList.toggle('active', state.playMode === 'sparring');
+  el.optModeFlow.classList.toggle('active', state.playMode === 'flow');
+  el.playModeHint.textContent =
+    state.playMode === 'sparring'
+      ? 'Sparring requires crisp punches (blocks wave-cat); Flow allows gentle elder-care waves.'
+      : 'Flow / Gentle: forgiving wave detection for easy elder-care & warm-up movement.';
   el.optCalm.checked = state.calmMode;
   el.optDeskAuto.classList.toggle('active', state.deskMode === 'auto');
   el.optDeskDesk.classList.toggle('active', state.deskMode === 'desk');
@@ -251,7 +272,17 @@ function syncUiVisibility() {
   el.btnOptionsToggle.classList.toggle('active', state.optionsOpen);
   el.btnDebugToggle.classList.toggle('active', state.debug.enabled);
   el.btnPause.textContent = director.paused ? 'Resume' : 'Pause';
-  el.hudBpm.textContent = `${audio.bpm} BPM`;
+
+  const musicSrc = musicSync.source;
+  const activeBpm = musicSrc === 'builtin' ? audio.bpm : musicSync.getBpm();
+  el.hudBpm.textContent = `${activeBpm} BPM`;
+
+  el.optMusicTab.classList.toggle('active', musicSrc === 'tab');
+  el.optMusicMic.classList.toggle('active', musicSrc === 'mic');
+  el.optMusicFile.classList.toggle('active', musicSrc === 'file');
+  el.optMusicBuiltin.classList.toggle('active', musicSrc === 'builtin');
+  el.btnTapBeat.classList.toggle('hidden', musicSrc === 'builtin');
+  el.btnSfxMute.textContent = `SFX: ${audio.sfxMuted ? 'Muted' : 'On'}`;
 
   el.dbgModePose.classList.toggle('active', tracker.mode === 'pose');
   el.dbgModeHand.classList.toggle('active', tracker.mode === 'hand');
@@ -309,29 +340,28 @@ async function switchTrackerMode(targetMode) {
   }
 }
 
+function handleScheduledBeat(beatInfo) {
+  const cue = director.onBeat(beatInfo);
+  audio.setRestBar(director.isRestBar);
+  if (cue && !state.calmMode) {
+    const pads = calibration.getActivePads({
+      intensity: state.intensity,
+      seated: effectiveSeated(),
+      oneArm: state.oneArm,
+      deskMode: state.deskMode,
+      aspect: mapper.aspect,
+    });
+    const pad = pads[cue.padId];
+    if (pad) {
+      const c = mapper.normToCanvas(pad.x, pad.y);
+      particles.clearNearPad(c.x, c.y, mapper.normLenToPx(pad.r));
+    }
+  }
+}
+
 function startBeatScheduler(bpm, resumeBeatIndex = 0) {
-  audio.startBeats(
-    bpm,
-    (beatInfo) => {
-      const cue = director.onBeat(beatInfo);
-      audio.setRestBar(director.isRestBar);
-      if (cue && !state.calmMode) {
-        const pads = calibration.getActivePads({
-          intensity: state.intensity,
-          seated: effectiveSeated(),
-          oneArm: state.oneArm,
-          deskMode: state.deskMode,
-          aspect: mapper.aspect,
-        });
-        const pad = pads[cue.padId];
-        if (pad) {
-          const c = mapper.normToCanvas(pad.x, pad.y);
-          particles.clearNearPad(c.x, c.y, mapper.normLenToPx(pad.r));
-        }
-      }
-    },
-    { resumeBeatIndex }
-  );
+  if (musicSync.source !== 'builtin') return;
+  audio.startBeats(bpm, handleScheduledBeat, { resumeBeatIndex });
 }
 
 function beginRound() {
@@ -400,6 +430,7 @@ function finishRound() {
 
 function goHome() {
   audio.stopBeats();
+  musicSync.stop();
   director.active = false;
   tracker.stopCamera();
   particles.clearAll();
@@ -461,6 +492,85 @@ el.btnOptionsToggle.addEventListener('click', () => {
 el.btnOptionsClose.addEventListener('click', () => {
   state.optionsOpen = false;
   syncUiVisibility();
+});
+
+function setPlayMode(mode) {
+  state.playMode = PLAY_MODES[mode] ? mode : 'sparring';
+  el.optModeSparring.classList.toggle('active', state.playMode === 'sparring');
+  el.optModeFlow.classList.toggle('active', state.playMode === 'flow');
+  el.playModeHint.textContent =
+    state.playMode === 'sparring'
+      ? 'Sparring requires crisp punches (blocks wave-cat); Flow allows gentle elder-care waves.'
+      : 'Flow / Gentle: forgiving wave detection for easy elder-care & warm-up movement.';
+  hitDetector.reset();
+  saveSettings();
+}
+el.optModeSparring.addEventListener('click', () => setPlayMode('sparring'));
+el.optModeFlow.addEventListener('click', () => setPlayMode('flow'));
+
+function updateMusicStatusLine() {
+  if (musicSync.error) {
+    el.musicStatusLine.textContent = musicSync.error;
+    el.musicStatusLine.style.color = '#fca5a5';
+    return;
+  }
+  el.musicStatusLine.style.color = 'var(--muted)';
+  if (musicSync.source === 'builtin') {
+    el.musicStatusLine.textContent =
+      'Using built-in beat. Pick My Music (Tab) or Room Mic to box to your own music.';
+  } else if (musicSync.silenceWarning) {
+    el.musicStatusLine.style.color = '#fde047';
+    el.musicStatusLine.textContent =
+      'Not hearing anything yet — check music playback or tap "Tap Beat".';
+  } else {
+    const srcName =
+      musicSync.source === 'tab'
+        ? 'Tab Audio'
+        : musicSync.source === 'mic'
+          ? 'Room Mic'
+          : musicSync.fileName || 'Audio File';
+    el.musicStatusLine.textContent = `${srcName} live • ${musicSync.getBpm()} BPM (SFX auto-muted so your music leads).`;
+  }
+}
+
+async function selectMusicSource(src, file = null) {
+  try {
+    if (src === 'builtin') {
+      musicSync.stop();
+      audio.setSfxMuted(false);
+      if (state.screen === 'playing' && !director.paused) {
+        startBeatScheduler(audio.bpm, audio.beatIndex);
+      }
+    } else {
+      audio.stopBeats();
+      if (src === 'tab') await musicSync.startTabAudio();
+      else if (src === 'mic') await musicSync.startMicAudio();
+      else if (src === 'file') await musicSync.startFileAudio(file);
+      audio.setSfxMuted(true);
+    }
+  } catch (err) {
+    musicSync.error = musicSync.error || err.message || 'Audio source failed.';
+  }
+  updateMusicStatusLine();
+  syncUiVisibility();
+  saveSettings();
+}
+
+el.optMusicTab.addEventListener('click', () => selectMusicSource('tab'));
+el.optMusicMic.addEventListener('click', () => selectMusicSource('mic'));
+el.optMusicBuiltin.addEventListener('click', () => selectMusicSource('builtin'));
+el.optMusicFile.addEventListener('click', () => {
+  el.musicFileInput.value = '';
+  el.musicFileInput.click();
+});
+el.musicFileInput.addEventListener('change', () => {
+  const file = el.musicFileInput.files && el.musicFileInput.files[0];
+  if (file) selectMusicSource('file', file);
+});
+el.btnTapBeat.addEventListener('click', () => {
+  const bpm = musicSync.tapBeat(performance.now());
+  el.hudBpm.textContent = `${bpm} BPM`;
+  updateMusicStatusLine();
 });
 
 el.intensityPills.addEventListener('click', (e) => {
@@ -526,14 +636,26 @@ el.btnDebugClose.addEventListener('click', () => {
 el.btnStopCamera.addEventListener('click', goHome);
 
 el.btnBpmDown.addEventListener('click', () => {
-  audio.setBpm(audio.bpm - 4);
-  el.hudBpm.textContent = `${audio.bpm} BPM`;
-  saveSettings();
+  if (musicSync.source === 'builtin') {
+    audio.setBpm(audio.bpm - 4);
+    el.hudBpm.textContent = `${audio.bpm} BPM`;
+    saveSettings();
+  } else {
+    musicSync.setBpm(musicSync.getBpm() - 4);
+    el.hudBpm.textContent = `${musicSync.getBpm()} BPM`;
+    updateMusicStatusLine();
+  }
 });
 el.btnBpmUp.addEventListener('click', () => {
-  audio.setBpm(audio.bpm + 4);
-  el.hudBpm.textContent = `${audio.bpm} BPM`;
-  saveSettings();
+  if (musicSync.source === 'builtin') {
+    audio.setBpm(audio.bpm + 4);
+    el.hudBpm.textContent = `${audio.bpm} BPM`;
+    saveSettings();
+  } else {
+    musicSync.setBpm(musicSync.getBpm() + 4);
+    el.hudBpm.textContent = `${musicSync.getBpm()} BPM`;
+    updateMusicStatusLine();
+  }
 });
 
 el.btnBeatMode.addEventListener('click', () => {
@@ -789,8 +911,17 @@ function mainLoop(nowMs) {
     aspect,
   });
 
+  // Continuously keep live music PLL warm on Ready stage too
+  if (musicSync.source !== 'builtin' && (state.screen === 'ready' || (state.screen === 'playing' && !director.paused))) {
+    musicSync.update(nowMs, state.screen === 'playing' && !director.paused ? handleScheduledBeat : null);
+    if (Math.floor(nowMs / 400) !== Math.floor((nowMs - 16) / 400)) {
+      el.hudBpm.textContent = `${musicSync.getBpm()} BPM`;
+      updateMusicStatusLine();
+    }
+  }
+
   if (state.screen === 'ready') {
-    // Punch ANY active pad on Ready stage to learn fist points and launch the round immediately!
+    // Punch ANY active pad on Ready stage to learn knuckle points and launch the round immediately!
     const hits = hitDetector.detectHits({
       frame,
       pads,
@@ -798,7 +929,9 @@ function mainLoop(nowMs) {
       shoulderCenter: calibration.liveCenter,
       shoulderWidth: calibration.liveShoulderWidth,
       aspect,
+      playMode: state.playMode,
       freePunchMode: true,
+      enforcePlayMode: false,
       nowMs,
     });
     if (hits.length > 0) {
@@ -861,7 +994,9 @@ function mainLoop(nowMs) {
         shoulderCenter: calibration.liveCenter,
         shoulderWidth: calibration.liveShoulderWidth,
         aspect,
+        playMode: state.playMode,
         freePunchMode: state.freePunchMode,
+        enforcePlayMode: state.freePunchMode,
         nowMs,
       });
       handleHits(hits, pads, nowMs, false);
@@ -882,6 +1017,12 @@ function mainLoop(nowMs) {
   const leftInset = state.optionsOpen ? 296 : 0;
   const rightInset = state.debug.enabled ? window.innerWidth - 356 : 0;
 
+  const modeCfg = PLAY_MODES[state.playMode] || PLAY_MODES.sparring;
+  const musicLabel =
+    musicSync.source === 'builtin'
+      ? `Built-in (${audio.bpm})`
+      : `${musicSync.source.toUpperCase()} (${musicSync.getBpm()})`;
+
   renderer.render({
     video: el.video,
     hasLiveVideo: tracker.mode !== 'mouse' && tracker.hasLiveStream(),
@@ -901,12 +1042,15 @@ function mainLoop(nowMs) {
     calmMode: state.calmMode,
     autoDegrade,
     videoScrimAlpha: SCRIM_ALPHA[state.videoDim] ?? SCRIM_ALPHA.balanced,
+    padIdleAlpha: modeCfg.padIdleAlpha,
     debug: state.debug.enabled
       ? {
           enabled: true,
           showGrid: state.debug.showGrid,
           showTrails: state.debug.showTrails,
           metrics: tracker.metrics,
+          playModeLabel: modeCfg.label,
+          musicLabel,
           leftInset,
           rightInset,
         }
@@ -929,6 +1073,10 @@ window.__BPMSPARRING__ = Object.freeze({
     return {
       buildStamp: BUILD_STAMP,
       screen: state.screen,
+      playMode: state.playMode,
+      musicSource: musicSync.source,
+      detectedBpm: musicSync.source === 'builtin' ? audio.bpm : musicSync.getBpm(),
+      musicSilenceWarning: musicSync.silenceWarning,
       trackerMode: tracker.mode,
       delegate: tracker.activeDelegate,
       hasLiveStream: tracker.hasLiveStream(),

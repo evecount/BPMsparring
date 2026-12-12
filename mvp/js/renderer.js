@@ -83,6 +83,7 @@ export class GameRenderer {
     calmMode = false,
     autoDegrade = false,
     videoScrimAlpha = 0.28,
+    padIdleAlpha = 0.36,
     debug = null,
     hitStats = null,
     nowMs = performance.now(),
@@ -159,7 +160,7 @@ export class GameRenderer {
         calibrationUi.step === 'IDLE' ||
         calibrationUi.step === 'DONE')
     ) {
-      this._renderBasePads(ctx, displayPads, calibrationUi, nowMs);
+      this._renderBasePads(ctx, displayPads, calibrationUi, padIdleAlpha, nowMs);
     }
 
     // 4. Center counter / streak OR Ready prompt
@@ -237,7 +238,7 @@ export class GameRenderer {
     }
   }
 
-  _renderBasePads(ctx, pads, calibrationUi, nowMs) {
+  _renderBasePads(ctx, pads, calibrationUi, padIdleAlpha, nowMs) {
     const confirmPadId =
       calibrationUi && calibrationUi.step === 'CONFIRM'
         ? calibrationUi.activeConfirmPadId
@@ -256,7 +257,7 @@ export class GameRenderer {
 
       ctx.beginPath();
       ctx.arc(center.x, center.y, drawR, 0, Math.PI * 2);
-      ctx.fillStyle = isConfirmTarget ? `${pad.color}48` : 'rgba(15, 23, 42, 0.36)';
+      ctx.fillStyle = isConfirmTarget ? `${pad.color}48` : `rgba(15, 23, 42, ${padIdleAlpha})`;
       ctx.fill();
 
       ctx.lineWidth = isConfirmTarget ? 5 : 2.5;
@@ -668,6 +669,7 @@ export class GameRenderer {
     const m = debug.metrics;
     const lines = [
       `TRACKER: ${m.mode.toUpperCase()} (${m.delegate})`,
+      `MODE: ${debug.playModeLabel || 'Sparring'} | MUSIC: ${debug.musicLabel || 'Built-in'}`,
       `VIDEO: ${m.videoWidth}x${m.videoHeight} | FPS: ${m.fps}`,
       `INFER: ${m.inferenceMsAvg}ms avg / ${m.inferenceMsPeak}ms peak${m.autoDegrade ? ' [AUTO-DEGRADE]' : ''}`,
     ];
@@ -676,7 +678,7 @@ export class GameRenderer {
     }
     if (hitStats) {
       lines.push(
-        `HITS: ${hitStats.sweptHits} swept / ${hitStats.pointHits} pt (${hitStats.tunnelCatches} tunnel-saved)`
+        `HITS: ${hitStats.sweptHits} swept (${hitStats.tunnelCatches} tunnel, ${hitStats.rejectedWaveCat || 0} wave-blocked)`
       );
     }
 

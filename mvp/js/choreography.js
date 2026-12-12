@@ -197,13 +197,13 @@ export class RoundDirector {
     if (this.lastPadIds.length > 6) this.lastPadIds.shift();
   }
 
-  onBeat({ beatIndex, barIndex, beatInBar, beatTimePerfMs, beatDurationMs }) {
+  onBeat({ beatIndex, barIndex, beatInBar, beatTimePerfMs, beatDurationMs, isQuiet = false }) {
     if (!this.active || this.paused || this.finished) return null;
 
     const cfg = INTENSITIES[this.intensity] || INTENSITIES.normal;
     const cycleBar = barIndex % 10;
     const isWarmup = barIndex < 2;
-    const isRest = !isWarmup && (cycleBar === 8 || cycleBar === 9);
+    const isRest = isQuiet || (!isWarmup && (cycleBar === 8 || cycleBar === 9));
     const remainingSec = Math.max(0, this.durationSec - this.elapsedSec);
 
     this.isRestBar = isRest;

@@ -40,6 +40,34 @@
         <button id="btn-options-close" class="mini" type="button" title="Close Settings">Done</button>
       </div>
 
+      <div class="section-label">Play Mode</div>
+      <div class="sidebar-stack">
+        <div class="pill-row" style="margin-bottom: 0;">
+          <button id="opt-mode-sparring" class="mini active" type="button" style="flex: 1;">Sparring</button>
+          <button id="opt-mode-flow" class="mini" type="button" style="flex: 1;">Flow / Gentle</button>
+        </div>
+        <div id="playmode-hint" style="font-size: 11px; color: var(--muted); line-height: 1.35;">
+          Sparring requires crisp punches (blocks wave-cat); Flow allows gentle elder-care waves.
+        </div>
+      </div>
+
+      <div class="section-label">Your Music</div>
+      <div class="sidebar-stack">
+        <div class="pill-row" style="margin-bottom: 0;">
+          <button id="opt-music-tab" class="mini" type="button" style="flex: 1;">My Music (Tab)</button>
+          <button id="opt-music-mic" class="mini" type="button" style="flex: 1;">Room Mic</button>
+        </div>
+        <div class="pill-row" style="margin-bottom: 0;">
+          <button id="opt-music-file" class="mini" type="button" style="flex: 1;">Audio File</button>
+          <button id="opt-music-builtin" class="mini active" type="button" style="flex: 1;">Built-in</button>
+        </div>
+        <input id="music-file-input" type="file" accept="audio/*" class="hidden" />
+        <button id="btn-tap-beat" class="mini hidden" type="button">Tap Beat (BPM Rescue)</button>
+        <div id="music-status-line" style="font-size: 11px; color: var(--muted); line-height: 1.35;">
+          Using built-in beat. Pick My Music (Tab) or Room Mic to box to your own music.
+        </div>
+      </div>
+
       <div class="section-label">Intensity</div>
       <div class="pill-col" id="intensity-pills">
         <button type="button" data-intensity="chill">Chill (108 BPM)</button>
@@ -192,7 +220,7 @@
         </div>
 
         <div class="build-stamp">
-          <span id="build-stamp-text">MVP v0.2</span>
+          <span id="build-stamp-text">MVP v0.3</span>
           <span>Live Webcam • One-Click Play</span>
         </div>
       </div>

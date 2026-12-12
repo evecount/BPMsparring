@@ -1,4 +1,4 @@
-export const BUILD_STAMP = 'MVP v0.2.1 • 2026-12-12';
+export const BUILD_STAMP = 'MVP v0.3 • 2026-12-12';
 
 export const MEDIAPIPE_VERSION = '0.10.14';
 export const MEDIAPIPE_BUNDLE_URL =
@@ -28,6 +28,27 @@ export const SCORING = {
   OFF_HAND_MULT: 0.7,
   MAX_STREAK_MULT: 3,
   STREAK_STEP: 10,
+};
+
+export const PLAY_MODES = {
+  sparring: {
+    id: 'sparring',
+    label: 'Sparring',
+    minSpeedSw: 1.15,
+    minApproachSw: 0.85,
+    requireGuardRetract: true,
+    handCooldownMs: 170,
+    padIdleAlpha: 0.24,
+  },
+  flow: {
+    id: 'flow',
+    label: 'Flow / Gentle',
+    minSpeedSw: 0.12,
+    minApproachSw: -999,
+    requireGuardRetract: false,
+    handCooldownMs: 60,
+    padIdleAlpha: 0.42,
+  },
 };
 
 export const INTENSITIES = {

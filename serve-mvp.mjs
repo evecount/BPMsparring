@@ -2,7 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BUILD_STAMP, INTENSITIES, PADS, ROUND_DURATION_SEC, SCORING, TIMING } from './mvp/js/config.js';
+import { BUILD_STAMP, INTENSITIES, PADS, PLAY_MODES, ROUND_DURATION_SEC, SCORING, TIMING } from './mvp/js/config.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.join(__dirname, 'mvp');
@@ -26,8 +26,9 @@ const MODULES_SUMMARY = [
   { file: 'js/one-euro.js', role: 'OneEuroFilter + WristFilter (unpredicted hit coords, 40ms predicted visual coords)' },
   { file: 'js/tracker.js', role: 'VisionTracker (Pose Lite, HandLandmarker, Mouse), soft getUserMedia fallback, knuckle-forward computation' },
   { file: 'js/calibration.js', role: 'isDeskLayout(), buildPadLayout() with face keep-out, CalibrationManager 4-step flow' },
-  { file: 'js/hit-detection.js', role: 'Aspect-corrected swept segment collision, earliest hit window, 1.6x re-arm hysteresis' },
+  { file: 'js/hit-detection.js', role: 'Aspect-corrected swept segment collision, Sparring anti-wave-cat vs Flow/Gentle elder-care, earliest hit window, 1.6x re-arm hysteresis' },
   { file: 'js/audio.js', role: 'AudioEngine lookahead scheduler (Groove/Metronome/Mute), pad-pitched thock SFX, milestone chimes' },
+  { file: 'js/music-sync.js', role: 'BeatGridPLL + MusicSyncEngine (Tab/System audio, Room Mic, Local File, spectral-flux onset + predicted beat grid, Tap-Beat rescue, silence detection)' },
   { file: 'js/choreography.js', role: 'RoundDirector 180s pacing, warm-up/rest bars, One-Arm combo pools, pause-safe cue shifting' },
   { file: 'js/particles.js', role: 'Pre-rendered offscreen 96x96 emoji sprites, 120-particle pool rendered under cues' },
   { file: 'js/renderer.js', role: 'GameRenderer stream-driven mirrored video, big knuckle markers, debug grid + 1:1 hit outline' },
@@ -151,6 +152,7 @@ const server = http.createServer(async (req, res) => {
         roundDurationSec: ROUND_DURATION_SEC,
         timing: TIMING,
         scoring: SCORING,
+        playModes: PLAY_MODES,
         intensities: INTENSITIES,
         pads: PADS,
         endpoints: {

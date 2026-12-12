@@ -1,4 +1,4 @@
-import { SCORING, TIMING } from './config.js';
+import { PLAY_MODES, SCORING, TIMING } from './config.js';
 import { aspectDist } from './coords.js';
 
 /**
@@ -31,10 +31,14 @@ export class HitDetector {
   constructor() {
     this.prevPos = { left: null, right: null };
     this.armed = new Map(); // key `${hand}:${padId}` -> boolean
+    this.lastHitMs = { left: -Infinity, right: -Infinity };
+    this.needsRetract = { left: false, right: false };
+    this.lastHitPad = { left: null, right: null };
     this.stats = {
       sweptHits: 0,
       pointHits: 0,
       tunnelCatches: 0,
+      rejectedWaveCat: 0,
     };
   }
 
@@ -42,12 +46,16 @@ export class HitDetector {
     this.prevPos.left = null;
     this.prevPos.right = null;
     this.armed.clear();
+    this.lastHitMs = { left: -Infinity, right: -Infinity };
+    this.needsRetract = { left: false, right: false };
+    this.lastHitPad = { left: null, right: null };
   }
 
   resetTunnelStats() {
     this.stats.sweptHits = 0;
     this.stats.pointHits = 0;
     this.stats.tunnelCatches = 0;
+    this.stats.rejectedWaveCat = 0;
   }
 
   _isArmed(hand, padId) {
@@ -60,8 +68,34 @@ export class HitDetector {
     this.armed.set(`${hand}:${padId}`, val);
   }
 
+  _outwardApproachSw(wrist, prev, pad, shoulderCenter, shoulderWidth, aspect) {
+    const safeAspect = Math.max(0.2, aspect || 16 / 9);
+    const sw = Math.max(0.08, shoulderWidth);
+
+    // Outward punch vector from torso/guard center toward the target pad
+    let ox = pad.x - shoulderCenter.x;
+    let oy = (pad.y - shoulderCenter.y) / safeAspect;
+    let oLen = Math.hypot(ox, oy);
+    if (oLen < 0.04) {
+      ox = pad.x - prev.x;
+      oy = (pad.y - prev.y) / safeAspect;
+      oLen = Math.hypot(ox, oy);
+    }
+    if (oLen < 1e-6) return wrist.speed / sw;
+    ox /= oLen;
+    oy /= oLen;
+
+    const dtSec = prev.t && wrist.timestampMs ? Math.max(0.016, (wrist.timestampMs - prev.t) / 1000) : 0.033;
+    const vx = typeof wrist.vx === 'number' ? wrist.vx : (wrist.x - prev.x) / dtSec;
+    const vy = typeof wrist.vy === 'number' ? wrist.vy : (wrist.y - prev.y) / dtSec;
+
+    return (vx * ox + (vy / safeAspect) * oy) / sw;
+  }
+
   /**
    * Evaluate hits for both fists against either active cues or free-punch pads.
+   * Sparring mode enforces outward strike velocity, guard retraction, and hand cooldown
+   * to block the wave-cat exploit; Flow/Gentle mode allows easy elder-care waves.
    */
   detectHits({
     frame,
@@ -70,7 +104,9 @@ export class HitDetector {
     shoulderCenter = { x: 0.5, y: 0.45 },
     shoulderWidth = 0.22,
     aspect = 16 / 9,
+    playMode = 'sparring',
     freePunchMode = false,
+    enforcePlayMode = false,
     nowMs = performance.now(),
   }) {
     const hits = [];
@@ -79,7 +115,15 @@ export class HitDetector {
       { hand: 'right', wrist: frame.rightWrist },
     ];
     const isMouse = frame.mode === 'mouse';
-    const minSpeedSw = isMouse ? 0 : 0.15;
+    const modeCfg = PLAY_MODES[playMode] || PLAY_MODES.sparring;
+    const strictSparring =
+      !isMouse && modeCfg.id === 'sparring' && (!freePunchMode || enforcePlayMode);
+
+    const minSpeedSw = isMouse
+      ? 0
+      : freePunchMode && !enforcePlayMode
+        ? PLAY_MODES.flow.minSpeedSw
+        : modeCfg.minSpeedSw;
     const powerSpeedSw = 2.2;
 
     for (const { hand, wrist } of hands) {
@@ -88,113 +132,148 @@ export class HitDetector {
         continue;
       }
 
-      const prev = this.prevPos[hand] || { x: wrist.x, y: wrist.y };
-      const speedSw = wrist.speed / Math.max(0.08, shoulderWidth);
+      const prev = this.prevPos[hand] || { x: wrist.x, y: wrist.y, t: nowMs };
+      const sw = Math.max(0.08, shoulderWidth);
+      const speedSw = wrist.speed / sw;
+
+      // Check chamber / guard retraction to clear needsRetract in Sparring mode
+      const distFromGuard = aspectDist(wrist.x, wrist.y, shoulderCenter.x, shoulderCenter.y, aspect);
+      const returnedToChamber = distFromGuard <= sw * 0.85;
+      if (this.needsRetract[hand]) {
+        const lastPad = this.lastHitPad[hand];
+        const pulledFarBack =
+          lastPad &&
+          aspectDist(wrist.x, wrist.y, lastPad.x, lastPad.y, aspect) >= lastPad.r * 2.1 &&
+          distFromGuard < aspectDist(prev.x, prev.y, shoulderCenter.x, shoulderCenter.y, aspect);
+        if (returnedToChamber || pulledFarBack) {
+          this.needsRetract[hand] = false;
+        }
+      }
+
+      const tryScorePad = (pad, cue = null) => {
+        if (!pad || pad.disabled || !this._isArmed(hand, pad.id)) return false;
+
+        if (cue) {
+          const deltaMs = nowMs - cue.targetTimeMs - TIMING.LATENCY_OFFSET_MS;
+          if (deltaMs < -TIMING.EARLY_OPEN_MS) return false;
+        }
+
+        const swept = segmentIntersectsCircle(
+          prev.x,
+          prev.y,
+          wrist.x,
+          wrist.y,
+          pad.x,
+          pad.y,
+          pad.r,
+          aspect
+        );
+        if (!swept) return false;
+
+        if (strictSparring) {
+          if (nowMs - this.lastHitMs[hand] < modeCfg.handCooldownMs) {
+            this.stats.rejectedWaveCat += 1;
+            return false;
+          }
+          if (modeCfg.requireGuardRetract && this.needsRetract[hand]) {
+            this.stats.rejectedWaveCat += 1;
+            return false;
+          }
+          const approachSw = this._outwardApproachSw(
+            wrist,
+            prev,
+            pad,
+            shoulderCenter,
+            sw,
+            aspect
+          );
+          if (approachSw < modeCfg.minApproachSw) {
+            this.stats.rejectedWaveCat += 1;
+            return false;
+          }
+        }
+
+        const ptHit = pointInCircle(wrist.x, wrist.y, pad.x, pad.y, pad.r, aspect);
+        this.stats.sweptHits += 1;
+        if (ptHit) this.stats.pointHits += 1;
+        else this.stats.tunnelCatches += 1;
+
+        this._setArmed(hand, pad.id, false);
+        this.lastHitMs[hand] = nowMs;
+        if (strictSparring && modeCfg.requireGuardRetract) {
+          this.needsRetract[hand] = true;
+          this.lastHitPad[hand] = { x: pad.x, y: pad.y, r: pad.r };
+        }
+
+        let grade = 'PERFECT';
+        let basePoints = SCORING.PERFECT;
+        let deltaMs = 0;
+        if (cue) {
+          cue.resolved = true;
+          deltaMs = nowMs - cue.targetTimeMs - TIMING.LATENCY_OFFSET_MS;
+          const absDelta = Math.abs(deltaMs);
+          if (absDelta <= TIMING.PERFECT_MS) {
+            grade = 'PERFECT';
+            basePoints = SCORING.PERFECT;
+          } else if (absDelta <= TIMING.GOOD_MS) {
+            grade = 'GOOD';
+            basePoints = SCORING.GOOD;
+          } else {
+            grade = 'HIT';
+            basePoints = SCORING.HIT;
+          }
+        }
+
+        const isPower = speedSw >= powerSpeedSw;
+        const offHand = pad.expectedHand !== hand;
+
+        hits.push({
+          padId: pad.id,
+          hand,
+          offHand,
+          grade,
+          basePoints,
+          isPower,
+          speedSw,
+          deltaMs,
+          sweptOnly: !ptHit,
+          cueId: cue ? cue.id : null,
+        });
+        return true;
+      };
 
       if (speedSw >= minSpeedSw) {
         if (freePunchMode) {
           for (const padIdStr of Object.keys(pads)) {
-            const pad = pads[padIdStr];
-            if (pad.disabled || !this._isArmed(hand, pad.id)) continue;
-
-            const swept = segmentIntersectsCircle(
-              prev.x,
-              prev.y,
-              wrist.x,
-              wrist.y,
-              pad.x,
-              pad.y,
-              pad.r,
-              aspect
-            );
-            if (!swept) continue;
-
-            const ptHit = pointInCircle(wrist.x, wrist.y, pad.x, pad.y, pad.r, aspect);
-            this.stats.sweptHits += 1;
-            if (ptHit) this.stats.pointHits += 1;
-            else this.stats.tunnelCatches += 1;
-
-            this._setArmed(hand, pad.id, false);
-            const isPower = speedSw >= powerSpeedSw;
-            const offHand = pad.expectedHand !== hand;
-            hits.push({
-              padId: pad.id,
-              hand,
-              offHand,
-              grade: 'PERFECT',
-              basePoints: SCORING.PERFECT,
-              isPower,
-              speedSw,
-              deltaMs: 0,
-              sweptOnly: !ptHit,
-              cueId: null,
-            });
+            tryScorePad(pads[padIdStr], null);
           }
         } else {
           for (const cue of activeCues) {
             if (cue.resolved) continue;
-            const pad = pads[cue.padId];
-            if (!pad || pad.disabled || !this._isArmed(hand, pad.id)) continue;
-
-            // Enforce earliest hit window so players cannot score immediately at cue spawn (~500ms early)
-            const deltaMs = nowMs - cue.targetTimeMs - TIMING.LATENCY_OFFSET_MS;
-            if (deltaMs < -TIMING.EARLY_OPEN_MS) continue;
-
-            const swept = segmentIntersectsCircle(
-              prev.x,
-              prev.y,
-              wrist.x,
-              wrist.y,
-              pad.x,
-              pad.y,
-              pad.r,
-              aspect
-            );
-            if (!swept) continue;
-
-            const ptHit = pointInCircle(wrist.x, wrist.y, pad.x, pad.y, pad.r, aspect);
-            this.stats.sweptHits += 1;
-            if (ptHit) this.stats.pointHits += 1;
-            else this.stats.tunnelCatches += 1;
-
-            this._setArmed(hand, pad.id, false);
-            cue.resolved = true;
-
-            const absDelta = Math.abs(deltaMs);
-            let grade = 'HIT';
-            let basePoints = SCORING.HIT;
-            if (absDelta <= TIMING.PERFECT_MS) {
-              grade = 'PERFECT';
-              basePoints = SCORING.PERFECT;
-            } else if (absDelta <= TIMING.GOOD_MS) {
-              grade = 'GOOD';
-              basePoints = SCORING.GOOD;
+            tryScorePad(pads[cue.padId], cue);
+          }
+        }
+      } else if (strictSparring && speedSw >= PLAY_MODES.flow.minSpeedSw) {
+        // Track slow wave-cat attempts that crossed a pad without punching speed
+        for (const padIdStr of Object.keys(pads)) {
+          const pad = pads[padIdStr];
+          if (
+            pad &&
+            !pad.disabled &&
+            this._isArmed(hand, pad.id) &&
+            segmentIntersectsCircle(prev.x, prev.y, wrist.x, wrist.y, pad.x, pad.y, pad.r, aspect)
+          ) {
+            const hasRelevantCue =
+              freePunchMode || activeCues.some((c) => !c.resolved && c.padId === pad.id);
+            if (hasRelevantCue) {
+              this.stats.rejectedWaveCat += 1;
             }
-
-            const isPower = speedSw >= powerSpeedSw;
-            const offHand = pad.expectedHand !== hand;
-
-            hits.push({
-              padId: pad.id,
-              hand,
-              offHand,
-              grade,
-              basePoints,
-              isPower,
-              speedSw,
-              deltaMs,
-              sweptOnly: !ptHit,
-              cueId: cue.id,
-            });
           }
         }
       }
 
       // Re-arm hysteresis AFTER collision checks so exit strokes do not double-trigger
-      const returnedToGuard =
-        aspectDist(wrist.x, wrist.y, shoulderCenter.x, shoulderCenter.y, aspect) <=
-        shoulderWidth * 0.46;
-
+      const returnedToGuard = distFromGuard <= sw * 0.46;
       for (const padIdStr of Object.keys(pads)) {
         const pad = pads[padIdStr];
         if (!this._isArmed(hand, pad.id)) {
@@ -205,7 +284,7 @@ export class HitDetector {
         }
       }
 
-      this.prevPos[hand] = { x: wrist.x, y: wrist.y };
+      this.prevPos[hand] = { x: wrist.x, y: wrist.y, t: nowMs };
     }
 
     return hits;
