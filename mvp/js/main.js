@@ -21,6 +21,7 @@ const el = {
   hudStatus: document.getElementById('hud-status'),
   hudStatusText: document.getElementById('hud-status-text'),
   hudTimer: document.getElementById('hud-timer'),
+  btnSwitchWebcam: document.getElementById('btn-switch-webcam'),
   btnOptionsToggle: document.getElementById('btn-options-toggle'),
   btnPause: document.getElementById('btn-pause'),
   btnDebugToggle: document.getElementById('btn-debug-toggle'),
@@ -48,6 +49,7 @@ const el = {
   readyDock: document.getElementById('ready-dock'),
   btnQuickStart: document.getElementById('btn-quick-start'),
   btnStartCalibrate: document.getElementById('btn-start-calibrate'),
+  readyError: document.getElementById('ready-error'),
 
   calBanner: document.getElementById('cal-banner'),
   calTitle: document.getElementById('cal-title'),
@@ -133,6 +135,16 @@ function showError(msg) {
   el.landingError.classList.remove('hidden');
 }
 
+function showReadyError(msg) {
+  if (!msg) {
+    el.readyError.classList.add('hidden');
+    el.readyError.textContent = '';
+    return;
+  }
+  el.readyError.textContent = msg;
+  el.readyError.classList.remove('hidden');
+}
+
 function setStatusBadge(kind, text) {
   state.modelStatus = kind;
   state.modelStatusText = text;
@@ -164,6 +176,7 @@ function syncUiVisibility() {
 
   el.hudTimer.classList.toggle('hidden', state.screen !== 'playing');
   el.btnPause.classList.toggle('hidden', state.screen !== 'playing');
+  el.btnSwitchWebcam.classList.toggle('hidden', !inArena || tracker.mode !== 'mouse');
 
   const isPaused = state.screen === 'playing' && director.paused;
   el.pausePill.classList.toggle('hidden', !isPaused);
@@ -215,18 +228,41 @@ function loadModelInBackground(mode) {
 
 async function ensureCameraAndTracker(mode = 'pose') {
   showError('');
-  tracker.mode = mode;
-  tracker.metrics.mode = mode;
-  tracker.leftFilter.reset();
-  tracker.rightFilter.reset();
+  showReadyError('');
   if (mode !== 'mouse') {
     if (!tracker.stream) {
       await tracker.startCamera(el.video, tracker.requestedResolution);
     }
+    tracker.mode = mode;
+    tracker.metrics.mode = mode;
+    tracker.leftFilter.reset();
+    tracker.rightFilter.reset();
     loadModelInBackground(mode);
   } else {
+    tracker.mode = 'mouse';
+    tracker.metrics.mode = 'mouse';
+    tracker.leftFilter.reset();
+    tracker.rightFilter.reset();
     setStatusBadge('ready', 'Mouse Test Mode');
   }
+}
+
+async function startCalibrationWithCamera() {
+  showReadyError('');
+  if (tracker.mode === 'mouse' || !tracker.stream) {
+    try {
+      await ensureCameraAndTracker('pose');
+      syncUiVisibility();
+    } catch (err) {
+      if (state.screen === 'end') {
+        enterReadyStage();
+      }
+      setStatusBadge('error', 'Camera unavailable');
+      showReadyError(tracker.cameraError || err.message);
+      return;
+    }
+  }
+  enterCalibration();
 }
 
 function startBeatScheduler(bpm) {
@@ -354,11 +390,15 @@ el.btnMouseMode.addEventListener('click', async () => {
 
 // Ready Dock buttons
 el.btnQuickStart.addEventListener('click', beginRound);
-el.btnStartCalibrate.addEventListener('click', async () => {
-  if (tracker.mode === 'mouse') {
-    await ensureCameraAndTracker('pose').catch(() => {});
+el.btnStartCalibrate.addEventListener('click', startCalibrationWithCamera);
+el.btnSwitchWebcam.addEventListener('click', async () => {
+  try {
+    await ensureCameraAndTracker('pose');
+    syncUiVisibility();
+  } catch (err) {
+    setStatusBadge('error', 'Camera unavailable');
+    showReadyError(tracker.cameraError || err.message);
   }
-  enterCalibration();
 });
 
 // Left Options Sidebar bindings
@@ -406,12 +446,7 @@ el.optDimBright.addEventListener('click', () => setVideoDim('bright'));
 el.optDimBalanced.addEventListener('click', () => setVideoDim('balanced'));
 el.optDimDark.addEventListener('click', () => setVideoDim('dark'));
 
-el.btnSidebarCalibrate.addEventListener('click', async () => {
-  if (tracker.mode === 'mouse') {
-    await ensureCameraAndTracker('pose').catch(() => {});
-  }
-  enterCalibration();
-});
+el.btnSidebarCalibrate.addEventListener('click', startCalibrationWithCamera);
 el.btnSidebarHome.addEventListener('click', goHome);
 
 el.btnBpmDown.addEventListener('click', () => {
@@ -533,12 +568,7 @@ el.dbgResetStats.addEventListener('click', () => {
 
 // End card actions
 el.btnPlayAgain.addEventListener('click', beginRound);
-el.btnEndRecalibrate.addEventListener('click', async () => {
-  if (tracker.mode === 'mouse') {
-    await ensureCameraAndTracker('pose').catch(() => {});
-  }
-  enterCalibration();
-});
+el.btnEndRecalibrate.addEventListener('click', startCalibrationWithCamera);
 el.btnEndReady.addEventListener('click', enterReadyStage);
 
 // Keyboard shortcuts: D = Debug sidebar, O = Options sidebar
