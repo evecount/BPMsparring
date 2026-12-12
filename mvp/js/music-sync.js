@@ -11,19 +11,21 @@ function median(values) {
   return sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) * 0.5;
 }
 
-function foldBpm(rawBpm, minBpm = 90, maxBpm = 150) {
+function foldBpm(rawBpm, minBpm = 68, maxBpm = 160) {
   let bpm = rawBpm;
   if (!Number.isFinite(bpm) || bpm <= 0) return 120;
   while (bpm < minBpm) bpm *= 2;
   while (bpm > maxBpm) bpm /= 2;
-  return Math.min(155, Math.max(85, bpm));
+  return Math.min(165, Math.max(65, bpm));
 }
 
 export class BeatGridPLL {
   constructor(initialBpm = 120) {
     this.bpm = initialBpm;
     this.confidence = 0;
+    this.lockState = 'listening'; // 'listening' | 'locking' | 'locked'
     this.nextBeatMs = 0;
+    this.lastBeatPulseMs = 0;
     this.beatIndex = 0;
     this.recentOnsets = [];
     this.tapHistory = [];
@@ -31,50 +33,57 @@ export class BeatGridPLL {
   }
 
   reset(initialBpm = 120, nowMs = performance.now()) {
-    this.bpm = Math.min(155, Math.max(85, initialBpm));
+    this.bpm = Math.min(165, Math.max(65, initialBpm));
     this.confidence = 0;
+    this.lockState = 'listening';
     this.beatIndex = 0;
     this.recentOnsets = [];
     this.tapHistory = [];
     this.lastOnsetMs = -Infinity;
+    this.lastBeatPulseMs = 0;
     this.nextBeatMs = nowMs + 60000 / this.bpm;
   }
 
   registerOnset(nowMs) {
-    if (nowMs - this.lastOnsetMs < 220) return false;
+    if (nowMs - this.lastOnsetMs < 200) return false;
     this.lastOnsetMs = nowMs;
     this.recentOnsets.push(nowMs);
-    if (this.recentOnsets.length > 14) this.recentOnsets.shift();
+    if (this.recentOnsets.length > 16) this.recentOnsets.shift();
 
     if (this.recentOnsets.length >= 4) {
       const candidateBpms = [];
       for (let i = 1; i < this.recentOnsets.length; i += 1) {
         const ioi = this.recentOnsets[i] - this.recentOnsets[i - 1];
-        if (ioi >= 240 && ioi <= 1400) {
-          candidateBpms.push(foldBpm(60000 / ioi, 90, 150));
+        if (ioi >= 220 && ioi <= 1600) {
+          candidateBpms.push(foldBpm(60000 / ioi, 68, 160));
         }
       }
       if (candidateBpms.length >= 2) {
         const estBpm = median(candidateBpms);
-        this.bpm = Math.min(155, Math.max(85, this.bpm * 0.88 + estBpm * 0.12));
+        const alpha = this.confidence < 0.45 ? 0.24 : 0.14;
+        this.bpm = Math.min(165, Math.max(65, this.bpm * (1 - alpha) + estBpm * alpha));
 
-        // Measure tight alignment around median to score confidence
         const spread =
           candidateBpms.reduce((s, b) => s + Math.abs(b - estBpm), 0) / candidateBpms.length;
         this.confidence = Math.max(0, Math.min(1, 1 - spread / 22));
+        this.lockState =
+          this.confidence >= 0.65 ? 'locked' : this.confidence >= 0.28 ? 'locking' : 'listening';
       }
+    } else if (this.recentOnsets.length >= 2) {
+      this.lockState = 'locking';
     }
 
-    // Gently nudge predicted phase without causing jarring tempo jumps
+    // Adaptive phase nudge: stronger while locking, smooth for live rubato
     if (this.nextBeatMs > 0) {
       const beatDurMs = 60000 / this.bpm;
       const prevBeatMs = this.nextBeatMs - beatDurMs;
       const errToNext = this.nextBeatMs - nowMs;
       const errToPrev = nowMs - prevBeatMs;
-      if (Math.abs(errToNext) < beatDurMs * 0.35) {
-        this.nextBeatMs -= errToNext * 0.16;
-      } else if (Math.abs(errToPrev) < beatDurMs * 0.35) {
-        this.nextBeatMs += errToPrev * 0.16;
+      const pull = this.confidence >= 0.65 ? 0.20 : 0.28;
+      if (Math.abs(errToNext) < beatDurMs * 0.40) {
+        this.nextBeatMs -= errToNext * pull;
+      } else if (Math.abs(errToPrev) < beatDurMs * 0.40) {
+        this.nextBeatMs += errToPrev * pull;
       }
     }
 
@@ -95,12 +104,14 @@ export class BeatGridPLL {
       }
       const medIoi = median(iois);
       if (medIoi > 150) {
-        this.bpm = foldBpm(60000 / medIoi, 85, 155);
+        this.bpm = foldBpm(60000 / medIoi, 65, 165);
         this.confidence = 0.95;
+        this.lockState = 'locked';
       }
     }
 
     const beatDurMs = 60000 / this.bpm;
+    this.lastBeatPulseMs = nowMs;
     this.nextBeatMs = nowMs + beatDurMs;
     return Math.round(this.bpm);
   }
@@ -111,16 +122,15 @@ export class BeatGridPLL {
     }
 
     const beatDurMs = 60000 / this.bpm;
-    // Catch up cleanly if frame stalled >2 beats without flooding cues
     while (nowMs - this.nextBeatMs > beatDurMs * 1.5) {
       this.nextBeatMs += beatDurMs;
       this.beatIndex += 1;
     }
 
-    // 100ms lookahead so RoundDirector spawns cues cleanly 1 beat ahead
     if (nowMs >= this.nextBeatMs - 100) {
       const beatTimePerfMs = this.nextBeatMs;
       const idx = this.beatIndex;
+      this.lastBeatPulseMs = nowMs;
       this.nextBeatMs += beatDurMs;
       this.beatIndex += 1;
 
@@ -151,11 +161,12 @@ export class MusicSyncEngine {
     this.pll = new BeatGridPLL(120);
     this.freqBins = null;
     this.timeBins = null;
-    this.prevLowSpectrum = null;
+    this.prevSpectrum = null;
     this.fluxHistory = [];
     this.silentSinceMs = null;
     this.silenceWarning = false;
     this.isQuiet = false;
+    this.lastRms = 0;
     this.error = '';
     this.fileName = '';
   }
@@ -174,7 +185,7 @@ export class MusicSyncEngine {
       this.analyser.smoothingTimeConstant = 0.2;
       this.freqBins = new Uint8Array(this.analyser.frequencyBinCount);
       this.timeBins = new Uint8Array(this.analyser.fftSize);
-      this.prevLowSpectrum = new Float32Array(24);
+      this.prevSpectrum = new Float32Array(65);
     }
   }
 
@@ -345,7 +356,19 @@ export class MusicSyncEngine {
   }
 
   setBpm(bpm) {
-    this.pll.bpm = Math.min(155, Math.max(85, bpm));
+    this.pll.bpm = Math.min(165, Math.max(65, bpm));
+  }
+
+  getLockStatus() {
+    return {
+      source: this.source,
+      bpm: this.getBpm(),
+      confidence: Number(this.pll.confidence.toFixed(2)),
+      lockState: this.source === 'builtin' ? 'builtin' : this.pll.lockState,
+      lastBeatPulseMs: this.pll.lastBeatPulseMs,
+      rms: Number((this.lastRms || 0).toFixed(4)),
+      silenceWarning: this.silenceWarning,
+    };
   }
 
   update(nowMs = performance.now(), onBeat = null) {
@@ -354,41 +377,48 @@ export class MusicSyncEngine {
     this.analyser.getByteFrequencyData(this.freqBins);
     this.analyser.getByteTimeDomainData(this.timeBins);
 
-    // RMS energy check for silence detection & breakdown thinning
     let sumSq = 0;
     for (let i = 0; i < this.timeBins.length; i += 1) {
       const v = (this.timeBins[i] - 128) / 128;
       sumSq += v * v;
     }
     const rms = Math.sqrt(sumSq / this.timeBins.length);
+    this.lastRms = rms;
 
-    if (rms < 0.008) {
+    if (rms < 0.004) {
       if (this.silentSinceMs === null) this.silentSinceMs = nowMs;
-      if (nowMs - this.silentSinceMs > 4000) this.silenceWarning = true;
+      if (nowMs - this.silentSinceMs > 5000) this.silenceWarning = true;
     } else {
       this.silentSinceMs = null;
       this.silenceWarning = false;
     }
-    this.isQuiet = rms < 0.025;
+    this.isQuiet = rms < 0.008;
 
-    // Low-band spectral flux (~40-260 Hz; bin ~43Hz at 44.1kHz/1024 -> bins 1..7)
-    let flux = 0;
-    for (let b = 1; b <= 8; b += 1) {
+    // 3-band weighted spectral flux (bass 1..7, mid 8..28, high-mid 29..64)
+    // captures jazz/classical/acoustic transients as well as kick drums.
+    let weightedFlux = 0;
+    let bandEnergy = 0;
+    for (let b = 1; b <= 64; b += 1) {
       const val = this.freqBins[b] / 255;
-      const diff = val - this.prevLowSpectrum[b];
-      if (diff > 0) flux += diff;
-      this.prevLowSpectrum[b] = val;
+      bandEnergy += val;
+      const diff = val - this.prevSpectrum[b];
+      if (diff > 0) {
+        const w = b <= 7 ? 1.3 : b <= 28 ? 1.0 : 0.65;
+        weightedFlux += diff * w;
+      }
+      this.prevSpectrum[b] = val;
     }
+    const normFlux = weightedFlux / Math.max(0.18, bandEnergy / 64 + 0.12);
 
-    this.fluxHistory.push(flux);
+    this.fluxHistory.push(normFlux);
     if (this.fluxHistory.length > 40) this.fluxHistory.shift();
 
     if (this.fluxHistory.length >= 10) {
       const mean = this.fluxHistory.reduce((a, b) => a + b, 0) / this.fluxHistory.length;
       const variance =
         this.fluxHistory.reduce((a, b) => a + (b - mean) * (b - mean), 0) / this.fluxHistory.length;
-      const threshold = mean + 1.45 * Math.sqrt(variance) + 0.03;
-      if (flux > threshold) {
+      const threshold = mean + 1.35 * Math.sqrt(variance) + 0.05;
+      if (normFlux > threshold) {
         this.pll.registerOnset(nowMs);
       }
     }

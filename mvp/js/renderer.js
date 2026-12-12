@@ -86,6 +86,8 @@ export class GameRenderer {
     videoScrimAlpha = 0.28,
     padIdleAlpha = 0.36,
     invisiblePads = false,
+    showBoxingLabels = false,
+    reactionOffsetMs = 300,
     debug = null,
     hitStats = null,
     nowMs = performance.now(),
@@ -162,7 +164,15 @@ export class GameRenderer {
         calibrationUi.step === 'IDLE' ||
         calibrationUi.step === 'DONE')
     ) {
-      this._renderBasePads(ctx, displayPads, calibrationUi, padIdleAlpha, invisiblePads, nowMs);
+      this._renderBasePads(
+        ctx,
+        displayPads,
+        calibrationUi,
+        padIdleAlpha,
+        invisiblePads,
+        showBoxingLabels,
+        nowMs
+      );
     }
 
     // 4. Center counter / streak OR Ready prompt
@@ -174,7 +184,14 @@ export class GameRenderer {
 
     // 5. Active cues + shrinking telegraph rings (always on top of particles)
     if (displayPads && activeCues.length > 0) {
-      this._renderActiveCues(ctx, displayPads, activeCues, nowMs);
+      this._renderActiveCues(
+        ctx,
+        displayPads,
+        activeCues,
+        showBoxingLabels,
+        reactionOffsetMs,
+        nowMs
+      );
     }
 
     // 6. Impact flashes, shockwaves & popups
@@ -240,7 +257,15 @@ export class GameRenderer {
     }
   }
 
-  _renderBasePads(ctx, pads, calibrationUi, padIdleAlpha, invisiblePads, nowMs) {
+  _renderBasePads(
+    ctx,
+    pads,
+    calibrationUi,
+    padIdleAlpha,
+    invisiblePads,
+    showBoxingLabels,
+    nowMs
+  ) {
     const confirmPadId =
       calibrationUi && calibrationUi.step === 'CONFIRM'
         ? calibrationUi.activeConfirmPadId
@@ -273,15 +298,22 @@ export class GameRenderer {
       ctx.strokeStyle = isConfirmTarget ? '#ffffffaa' : `${pad.color}34`;
       ctx.stroke();
 
-      ctx.fillStyle = isConfirmTarget ? '#ffffff' : 'rgba(241, 245, 249, 0.72)';
-      ctx.font = `800 ${Math.round(drawR * 0.54)}px Inter, system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(String(pad.id), center.x, center.y - drawR * 0.08);
+      if (showBoxingLabels) {
+        ctx.fillStyle = isConfirmTarget ? '#ffffff' : 'rgba(241, 245, 249, 0.72)';
+        ctx.font = `800 ${Math.round(drawR * 0.54)}px Inter, system-ui, sans-serif`;
+        ctx.fillText(String(pad.id), center.x, center.y - drawR * 0.08);
 
-      ctx.fillStyle = isConfirmTarget ? '#ffffff' : `${pad.color}cc`;
-      ctx.font = `700 ${Math.max(10, Math.round(drawR * 0.21))}px Inter, system-ui, sans-serif`;
-      ctx.fillText(pad.short, center.x, center.y + drawR * 0.42);
+        ctx.fillStyle = isConfirmTarget ? '#ffffff' : `${pad.color}cc`;
+        ctx.font = `700 ${Math.max(10, Math.round(drawR * 0.21))}px Inter, system-ui, sans-serif`;
+        ctx.fillText(pad.short, center.x, center.y + drawR * 0.42);
+      } else {
+        const handTag = pad.simpleLabel || (pad.side === 'left' ? 'L' : 'R');
+        ctx.fillStyle = isConfirmTarget ? '#ffffff' : pad.color;
+        ctx.font = `900 ${Math.round(drawR * 0.62)}px Inter, system-ui, sans-serif`;
+        ctx.fillText(handTag, center.x, center.y + 1);
+      }
       ctx.restore();
     }
   }
@@ -360,7 +392,7 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  _renderActiveCues(ctx, pads, activeCues, nowMs) {
+  _renderActiveCues(ctx, pads, activeCues, showBoxingLabels, reactionOffsetMs, nowMs) {
     for (const cue of activeCues) {
       if (cue.resolved) continue;
       const pad = pads[cue.padId];
@@ -369,31 +401,57 @@ export class GameRenderer {
       const center = this.mapper.normToCanvas(pad.x, pad.y);
       const r = this.mapper.normLenToPx(pad.r);
       const totalSpan = Math.max(120, cue.targetTimeMs - cue.spawnTimeMs);
-      const progress = Math.max(0, Math.min(1.4, (nowMs - cue.spawnTimeMs) / totalSpan));
+      const progress = Math.max(0, (nowMs - cue.spawnTimeMs) / totalSpan);
+      const inReactionWindow =
+        nowMs >= cue.targetTimeMs && nowMs <= cue.targetTimeMs + reactionOffsetMs + 220;
+      const reactionFrac = inReactionWindow
+        ? Math.max(
+            0,
+            Math.min(1, (nowMs - cue.targetTimeMs) / Math.max(120, reactionOffsetMs + 220))
+          )
+        : 0;
 
       ctx.save();
       ctx.beginPath();
       ctx.arc(center.x, center.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = `${pad.color}58`;
+      ctx.fillStyle = inReactionWindow ? `${pad.color}78` : `${pad.color}58`;
       ctx.fill();
-      ctx.lineWidth = 4.5;
-      ctx.strokeStyle = pad.color;
+      ctx.lineWidth = inReactionWindow ? 5.5 : 4.5;
+      ctx.strokeStyle = inReactionWindow ? '#ffffff' : pad.color;
       ctx.stroke();
 
-      const ringScale = Math.max(0.88, 2.15 - progress * 1.15);
-      ctx.beginPath();
-      ctx.arc(center.x, center.y, r * ringScale, 0, Math.PI * 2);
-      ctx.lineWidth = progress >= 0.85 ? 5 : 3.5;
-      ctx.strokeStyle = progress >= 0.85 ? '#ffffff' : pad.color;
-      ctx.globalAlpha = progress > 1.05 ? Math.max(0.25, 1.35 - progress) : 0.95;
-      ctx.stroke();
+      if (!inReactionWindow) {
+        const ringScale = Math.max(1.0, 2.15 - Math.min(1, progress) * 1.15);
+        ctx.beginPath();
+        ctx.arc(center.x, center.y, r * ringScale, 0, Math.PI * 2);
+        ctx.lineWidth = progress >= 0.85 ? 5 : 3.5;
+        ctx.strokeStyle = progress >= 0.85 ? '#ffffff' : pad.color;
+        ctx.globalAlpha = 0.95;
+        ctx.stroke();
+      } else {
+        // Post-beat reaction strike halo: stays crisp during human reaction latency window
+        ctx.beginPath();
+        ctx.arc(center.x, center.y, r * (1.18 - reactionFrac * 0.14), 0, Math.PI * 2);
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = '#facc15';
+        ctx.globalAlpha = Math.max(0.35, 1 - reactionFrac * 0.6);
+        ctx.stroke();
+      }
 
       ctx.globalAlpha = 1;
       ctx.fillStyle = '#ffffff';
-      ctx.font = `900 ${Math.round(r * 0.6)}px Inter, system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(String(pad.id), center.x, center.y - r * 0.06);
+      if (showBoxingLabels) {
+        ctx.font = `900 ${Math.round(r * 0.56)}px Inter, system-ui, sans-serif`;
+        ctx.fillText(String(pad.id), center.x, center.y - r * 0.08);
+        ctx.font = `700 ${Math.max(10, Math.round(r * 0.21))}px Inter, system-ui, sans-serif`;
+        ctx.fillText(pad.short, center.x, center.y + r * 0.42);
+      } else {
+        const handTag = pad.simpleLabel || (pad.side === 'left' ? 'L' : 'R');
+        ctx.font = `900 ${Math.round(r * 0.66)}px Inter, system-ui, sans-serif`;
+        ctx.fillText(handTag, center.x, center.y + 1);
+      }
       ctx.restore();
     }
   }

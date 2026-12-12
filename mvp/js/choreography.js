@@ -44,11 +44,22 @@ const RIGHT_ARM_COMBOS = [
   [2, 2, 4],
 ];
 
+const ZIGZAG_COMBOS = [
+  [1, 6, 2, 5],
+  [1, 4, 2, 3],
+  [5, 2, 6, 1],
+  [3, 6, 4, 5],
+];
+
+const TAICHI_SEQUENCE = [1, 2, 4, 6, 5, 3];
+
 export class RoundDirector {
   constructor() {
     this.intensity = 'normal';
     this.seated = false;
     this.oneArm = 'off';
+    this.patternMode = 'random';
+    this.reactionOffsetMs = TIMING.REACTION_OFFSET_MS;
     this.durationSec = ROUND_DURATION_SEC;
 
     this.reset();
@@ -58,6 +69,11 @@ export class RoundDirector {
     this.intensity = options.intensity ?? this.intensity;
     this.seated = options.seated ?? this.seated;
     this.oneArm = options.oneArm ?? this.oneArm;
+    this.patternMode = options.patternMode ?? this.patternMode;
+    this.reactionOffsetMs =
+      typeof options.reactionOffsetMs === 'number'
+        ? options.reactionOffsetMs
+        : this.reactionOffsetMs;
 
     this.active = false;
     this.paused = false;
@@ -79,12 +95,20 @@ export class RoundDirector {
     this.nextCueId = 1;
     this.comboQueue = [];
     this.lastPadIds = [];
+    this.taiChiIndex = 0;
+    this.padOverrides = {};
     this.phaseLabel = 'WARM UP';
     this.isRestBar = false;
   }
 
-  start({ intensity = 'normal', seated = false, oneArm = 'off' } = {}) {
-    this.reset({ intensity, seated, oneArm });
+  start({
+    intensity = 'normal',
+    seated = false,
+    oneArm = 'off',
+    patternMode = 'random',
+    reactionOffsetMs = TIMING.REACTION_OFFSET_MS,
+  } = {}) {
+    this.reset({ intensity, seated, oneArm, patternMode, reactionOffsetMs });
     this.active = true;
     this.lastFrameMs = performance.now();
   }
@@ -125,7 +149,7 @@ export class RoundDirector {
         this.activeCues.splice(i, 1);
         continue;
       }
-      if (nowMs > cue.targetTimeMs + TIMING.LATE_GRACE_MS + TIMING.LATENCY_OFFSET_MS) {
+      if (nowMs > cue.targetTimeMs + this.reactionOffsetMs + TIMING.LATE_GRACE_MS) {
         cue.resolved = true;
         this.activeCues.splice(i, 1);
         this.misses += 1;
@@ -156,6 +180,7 @@ export class RoundDirector {
   _pickComboPool() {
     if (this.oneArm === 'left') return LEFT_ARM_COMBOS;
     if (this.oneArm === 'right') return RIGHT_ARM_COMBOS;
+    if (this.patternMode === 'zigzag') return ZIGZAG_COMBOS;
     const cfg = INTENSITIES[this.intensity] || INTENSITIES.normal;
     if (this.seated) return SEATED_COMBOS;
     if (cfg.allowFastCombos) return [...STANDING_COMBOS, ...SWEATY_EXTRAS];
@@ -163,9 +188,31 @@ export class RoundDirector {
   }
 
   _nextPadFromChoreography(barIndex) {
+    const allowed = this._allowedPads();
+
+    if (this.patternMode === 'taichi') {
+      const seq = TAICHI_SEQUENCE.filter((id) => allowed.includes(id));
+      const pool = seq.length ? seq : allowed;
+      const pad = pool[this.taiChiIndex % pool.length];
+      this.taiChiIndex += 1;
+      this._pushPadHistory(pad);
+      return pad;
+    }
+
+    if (this.patternMode === 'random') {
+      const len = this.lastPadIds.length;
+      const lastTwoSame = len >= 2 && this.lastPadIds[len - 1] === this.lastPadIds[len - 2];
+      const candidates = lastTwoSame
+        ? allowed.filter((id) => id !== this.lastPadIds[len - 1])
+        : allowed;
+      const pool = candidates.length ? candidates : allowed;
+      const pad = pool[Math.floor(Math.random() * pool.length)];
+      this._pushPadHistory(pad);
+      return pad;
+    }
+
     // Bars 0-1: Warm-up alternates first two allowed pads gently
     if (barIndex < 2) {
-      const allowed = this._allowedPads();
       const first = allowed[0];
       const second = allowed[1] ?? allowed[0];
       const pad = this.lastPadIds[this.lastPadIds.length - 1] === first ? second : first;
@@ -176,13 +223,14 @@ export class RoundDirector {
     if (this.comboQueue.length === 0) {
       const pool = this._pickComboPool();
       const chosen = pool[Math.floor(Math.random() * pool.length)];
-      this.comboQueue = [...chosen];
+      this.comboQueue = [...chosen].filter((id) => allowed.includes(id));
+      if (this.comboQueue.length === 0) this.comboQueue = [allowed[0]];
     }
 
     let nextPad = this.comboQueue.shift();
     const len = this.lastPadIds.length;
     if (len >= 2 && this.lastPadIds[len - 1] === nextPad && this.lastPadIds[len - 2] === nextPad) {
-      const alternatives = this._allowedPads().filter((id) => id !== nextPad);
+      const alternatives = allowed.filter((id) => id !== nextPad);
       if (alternatives.length > 0) {
         nextPad = alternatives[Math.floor(Math.random() * alternatives.length)];
       }
@@ -197,7 +245,15 @@ export class RoundDirector {
     if (this.lastPadIds.length > 6) this.lastPadIds.shift();
   }
 
-  onBeat({ beatIndex, barIndex, beatInBar, beatTimePerfMs, beatDurationMs, isQuiet = false }) {
+  onBeat({
+    beatIndex,
+    barIndex,
+    beatInBar,
+    beatTimePerfMs,
+    beatDurationMs,
+    isQuiet = false,
+    positionSampler = null,
+  }) {
     if (!this.active || this.paused || this.finished) return null;
 
     const cfg = INTENSITIES[this.intensity] || INTENSITIES.normal;
@@ -217,7 +273,9 @@ export class RoundDirector {
       return null;
     }
 
-    const everyBeats = isWarmup ? Math.max(2, cfg.cueEveryBeats) : cfg.cueEveryBeats;
+    const baseEvery =
+      this.patternMode === 'taichi' ? Math.max(4, cfg.cueEveryBeats) : cfg.cueEveryBeats;
+    const everyBeats = isWarmup ? Math.max(2, baseEvery) : baseEvery;
     if (beatIndex % everyBeats !== 0) {
       return null;
     }
@@ -228,6 +286,15 @@ export class RoundDirector {
     }
 
     const padId = this._nextPadFromChoreography(barIndex);
+    if (this.patternMode === 'random' && typeof positionSampler === 'function') {
+      const pos = positionSampler(padId);
+      if (pos && typeof pos.x === 'number' && typeof pos.y === 'number') {
+        this.padOverrides[padId] = { x: pos.x, y: pos.y };
+      }
+    } else if (this.patternMode !== 'random') {
+      delete this.padOverrides[padId];
+    }
+
     const cue = {
       id: this.nextCueId++,
       padId,

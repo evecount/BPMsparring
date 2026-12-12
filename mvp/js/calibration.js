@@ -141,28 +141,156 @@ export function buildPadLayout(profile, options = {}) {
 }
 
 /**
- * Gently drift pads along smooth phase-offset Lissajous paths while keeping
- * every pad strictly inside safe viewport margins and clear of the center face zone.
+ * Compute continuous reach envelope driven by shoulderWidth & faceWidth.
+ * Stepping farther from the camera shrinks faceWidth -> widens workout envelope;
+ * sitting close enlarges faceWidth -> tightens spread within reachable desk bounds.
  */
-export function applyPadDrift(pads, nowMs, enabled, aspect = 16 / 9) {
-  if (!enabled || !pads) return pads;
+export function computeReachEnvelope(profile, options = {}) {
+  const intensity = INTENSITIES[options.intensity || 'normal'] || INTENSITIES.normal;
+  const aspect = Math.max(0.5, options.aspect || 16 / 9);
+  const desk = isDeskLayout(profile, options);
+
+  const cx = clamp(profile.shoulderCenter?.x ?? 0.5, 0.28, 0.72);
+  const cy = clamp(profile.shoulderCenter?.y ?? (desk ? 0.50 : 0.44), 0.25, 0.62);
+  const sw = clamp(profile.shoulderWidth ?? (desk ? 0.34 : 0.22), 0.11, 0.45);
+  const fw = clamp(profile.faceWidth || sw * 0.45, 0.05, 0.26);
+  const effectiveScale = Math.max(sw, fw * 2.1);
+
+  // Distance-as-difficulty dial: smaller faceWidth (~0.06 far back) -> up to ~1.25x reach dial;
+  // larger faceWidth (~0.18 close desk) -> compact reach dial
+  const distanceDial = clamp(0.14 / Math.max(0.06, fw), 0.78, 1.28);
+
+  const padR = desk
+    ? clamp(0.064 * intensity.padRadiusScale, 0.046, 0.074)
+    : clamp(effectiveScale * 0.245 * intensity.padRadiusScale, 0.044, 0.076);
+
+  const envScale = intensity.envelopeScale * (desk ? 1.0 : distanceDial);
+  const reachLeft = clamp((profile.reach?.left ?? effectiveScale * 1.32) * envScale, 0.22, 0.43);
+  const reachRight = clamp((profile.reach?.right ?? effectiveScale * 1.32) * envScale, 0.22, 0.43);
+  const reachUp = clamp((profile.reach?.up ?? effectiveScale * 0.88) * envScale, 0.18, 0.34);
+  const reachDown = clamp((profile.reach?.down ?? effectiveScale * 0.80) * envScale, 0.16, 0.32);
+
+  const xMinSafe = padR + 0.035;
+  const xMaxSafe = 1 - padR - 0.035;
+  const yMinSafe = Math.min(0.42, padR * aspect + 0.10);
+  const yMaxSafe = Math.max(0.58, 1 - padR * aspect - 0.10);
+
+  const minX = clamp(cx - reachLeft, xMinSafe, cx - 0.14);
+  const maxX = clamp(cx + reachRight, cx + 0.14, xMaxSafe);
+  const minY = clamp(cy - reachUp, yMinSafe, cy - 0.08);
+  const maxY = clamp(cy + reachDown, cy + 0.08, yMaxSafe);
+  const keepOutR = clamp(Math.max(effectiveScale * 0.62, 0.15), 0.14, 0.25);
+
+  return {
+    cx,
+    cy,
+    minX,
+    maxX,
+    minY,
+    maxY,
+    keepOutR,
+    padR,
+    desk,
+    effectiveScale,
+    distanceDial,
+  };
+}
+
+/**
+ * Sample a reachable spawn-anywhere pad position inside the player's reach envelope,
+ * keeping clear of the center face keep-out circle, viewport edges, and sibling pads.
+ */
+export function sampleRandomPadPosition(padId, profile, existingPads = {}, options = {}) {
+  const aspect = Math.max(0.5, options.aspect || 16 / 9);
+  const env = computeReachEnvelope(profile, options);
+  const basePad = existingPads[padId];
+  const r = basePad?.r ?? env.padR;
+
+  const xMin = r + 0.035;
+  const xMax = 1 - r - 0.035;
+  const yMin = Math.min(0.45, r * aspect + 0.10);
+  const yMax = Math.max(0.55, 1 - r * aspect - 0.10);
+
+  const isOdd = Number(padId) % 2 === 1;
+  // Bias slightly toward natural side while allowing rich cross-court spawns
+  const spanX = Math.max(0.08, env.maxX - env.minX);
+  const spanY = Math.max(0.08, env.maxY - env.minY);
+
+  for (let attempt = 0; attempt < 24; attempt += 1) {
+    const sideBias = attempt < 16 ? (isOdd ? 0.15 : 0.85) : 0.5;
+    const rx = env.minX + spanX * clamp(sideBias * 0.35 + Math.random() * 0.65, 0, 1);
+    const ry = env.minY + spanY * Math.random();
+    const x = clamp(rx, xMin, xMax);
+    const y = clamp(ry, yMin, yMax);
+
+    if (aspectDist(x, y, env.cx, env.cy, aspect) < env.keepOutR) continue;
+
+    let overlaps = false;
+    for (const other of Object.values(existingPads)) {
+      if (!other || other.id === padId) continue;
+      const minSep = r + (other.r || r) + 0.025;
+      if (aspectDist(x, y, other.x, other.y, aspect) < minSep) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (!overlaps) {
+      return { x, y };
+    }
+  }
+
+  return basePad
+    ? { x: clamp(basePad.x, xMin, xMax), y: clamp(basePad.y, yMin, yMax) }
+    : { x: clamp(isOdd ? env.minX + 0.06 : env.maxX - 0.06, xMin, xMax), y: clamp(env.cy, yMin, yMax) };
+}
+
+/**
+ * Gently drift pads along smooth phase-offset Lissajous or Tai Chi figure-8 paths
+ * while applying any spawn-anywhere padOverrides and keeping strictly inside viewport margins.
+ */
+export function applyPadDrift(
+  pads,
+  nowMs,
+  enabled,
+  aspect = 16 / 9,
+  patternMode = 'random',
+  padOverrides = null
+) {
+  if (!pads) return pads;
+  const shouldDrift = Boolean(enabled) || patternMode === 'taichi';
+  if (!shouldDrift && (!padOverrides || Object.keys(padOverrides).length === 0)) {
+    return pads;
+  }
+
   const t = nowMs / 1000;
   const drifted = {};
   for (const idStr of Object.keys(pads)) {
     const pad = pads[idStr];
     const id = pad.id;
-    const dx = 0.032 * Math.sin(t * 0.55 + id * 1.3);
-    const dy = 0.038 * Math.cos(t * 0.48 + id * 1.9);
+    const ov = padOverrides && padOverrides[idStr];
+    const baseX = ov && typeof ov.x === 'number' ? ov.x : pad.x;
+    const baseY = ov && typeof ov.y === 'number' ? ov.y : pad.y;
+
+    let dx = 0;
+    let dy = 0;
+    if (patternMode === 'taichi') {
+      const phase = id * 1.15;
+      dx = 0.085 * Math.sin(t * 0.42 + phase);
+      dy = 0.095 * Math.sin(t * 0.21 + phase) * Math.cos(t * 0.21 + phase);
+    } else if (enabled) {
+      dx = 0.032 * Math.sin(t * 0.55 + id * 1.3);
+      dy = 0.038 * Math.cos(t * 0.48 + id * 1.9);
+    }
 
     const xMin = pad.r + 0.035;
     const xMax = 1 - pad.r - 0.035;
-    const yMin = pad.r * aspect + 0.09;
-    const yMax = 1 - pad.r * aspect - 0.09;
+    const yMin = pad.r * aspect + 0.10;
+    const yMax = 1 - pad.r * aspect - 0.10;
 
     drifted[idStr] = {
       ...pad,
-      x: clamp(pad.x + dx, xMin, xMax),
-      y: clamp(pad.y + dy, Math.min(0.45, yMin), Math.max(0.55, yMax)),
+      x: clamp(baseX + dx, xMin, xMax),
+      y: clamp(baseY + dy, Math.min(0.45, yMin), Math.max(0.55, yMax)),
     };
   }
   return drifted;
@@ -569,7 +697,7 @@ export class CalibrationManager {
     const dy = pose.shoulderCenter.y - this.liveCenter.y;
     const dSw = pose.shoulderWidth - this.liveShoulderWidth;
     const dFw = (pose.faceWidth || pose.shoulderWidth * 0.45) - this.liveFaceWidth;
-    const alpha = 0.015;
+    const alpha = 0.04;
     this.liveCenter.x = clamp(this.liveCenter.x + dx * alpha, 0.28, 0.72);
     this.liveCenter.y = clamp(this.liveCenter.y + dy * alpha, 0.25, 0.62);
     this.liveShoulderWidth = clamp(this.liveShoulderWidth + dSw * alpha, 0.11, 0.44);

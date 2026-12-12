@@ -27,6 +27,57 @@ export function pointInCircle(x, y, cx, cy, r, aspect = 16 / 9) {
   return aspectDist(x, y, cx, cy, aspect) <= r;
 }
 
+/**
+ * Classify recent fist trail geometry as a crisp outward 'dart', a lateral/curling 'sweep',
+ * or 'neutral'. Used in Sparring mode to reject lazy wave-cat sweeps while accepting
+ * real extend-retract punches (and left permissive in Flow / Tai Chi).
+ */
+export function analyzeTrailGeometry(trail, shoulderCenter = { x: 0.5, y: 0.45 }, pad, aspect = 16 / 9) {
+  if (!Array.isArray(trail) || trail.length < 3 || !pad) {
+    return { classification: 'dart', straightness: 1, radialAlignment: 1, pathLen: 0 };
+  }
+  const safeAspect = Math.max(0.2, aspect || 16 / 9);
+  const latestT = trail[trail.length - 1]?.t;
+  let recent = trail.slice(-8);
+  if (typeof latestT === 'number') {
+    const windowPts = recent.filter((pt) => typeof pt.t !== 'number' || latestT - pt.t <= 260);
+    if (windowPts.length >= 3) recent = windowPts;
+  }
+
+  let pathLen = 0;
+  for (let i = 1; i < recent.length; i += 1) {
+    pathLen += aspectDist(recent[i - 1].x, recent[i - 1].y, recent[i].x, recent[i].y, safeAspect);
+  }
+  const first = recent[0];
+  const last = recent[recent.length - 1];
+  const displacement = aspectDist(first.x, first.y, last.x, last.y, safeAspect);
+  const straightness = pathLen > 1e-4 ? Math.min(1, displacement / pathLen) : 1;
+
+  const ox = pad.x - shoulderCenter.x;
+  const oy = (pad.y - shoulderCenter.y) / safeAspect;
+  const oLen = Math.hypot(ox, oy);
+
+  const mx = last.x - first.x;
+  const my = (last.y - first.y) / safeAspect;
+  const mLen = Math.hypot(mx, my);
+
+  let radialAlignment = 1;
+  if (oLen > 1e-4 && mLen > 1e-4) {
+    radialAlignment = (mx * ox + my * oy) / (mLen * oLen);
+  } else if (mLen <= 1e-4 && pathLen >= 0.08) {
+    radialAlignment = 0;
+  }
+
+  let classification = 'neutral';
+  if (straightness >= 0.62 && radialAlignment >= 0.38) {
+    classification = 'dart';
+  } else if (recent.length >= 4 && pathLen >= 0.08 && (radialAlignment < 0.34 || straightness < 0.58)) {
+    classification = 'sweep';
+  }
+
+  return { classification, straightness, radialAlignment, pathLen };
+}
+
 export class HitDetector {
   constructor() {
     this.prevPos = { left: null, right: null };
@@ -39,6 +90,12 @@ export class HitDetector {
       pointHits: 0,
       tunnelCatches: 0,
       rejectedWaveCat: 0,
+      dartHits: 0,
+      sweepHits: 0,
+      rejectedSweeps: 0,
+      lastTrailClass: 'none',
+      lastTimingGrade: '',
+      lastDeltaMs: 0,
     };
   }
 
@@ -56,6 +113,12 @@ export class HitDetector {
     this.stats.pointHits = 0;
     this.stats.tunnelCatches = 0;
     this.stats.rejectedWaveCat = 0;
+    this.stats.dartHits = 0;
+    this.stats.sweepHits = 0;
+    this.stats.rejectedSweeps = 0;
+    this.stats.lastTrailClass = 'none';
+    this.stats.lastTimingGrade = '';
+    this.stats.lastDeltaMs = 0;
   }
 
   _isArmed(hand, padId) {
@@ -105,6 +168,8 @@ export class HitDetector {
     shoulderWidth = 0.22,
     aspect = 16 / 9,
     playMode = 'sparring',
+    patternMode = 'random',
+    reactionOffsetMs = TIMING.REACTION_OFFSET_MS,
     freePunchMode = false,
     enforcePlayMode = false,
     nowMs = performance.now(),
@@ -115,7 +180,8 @@ export class HitDetector {
       { hand: 'right', wrist: frame.rightWrist },
     ];
     const isMouse = frame.mode === 'mouse';
-    const modeCfg = PLAY_MODES[playMode] || PLAY_MODES.sparring;
+    const isTaiChi = patternMode === 'taichi';
+    const modeCfg = isTaiChi ? PLAY_MODES.flow : PLAY_MODES[playMode] || PLAY_MODES.sparring;
     const strictSparring =
       !isMouse && modeCfg.id === 'sparring' && (!freePunchMode || enforcePlayMode);
 
@@ -154,8 +220,7 @@ export class HitDetector {
         if (!pad || pad.disabled || !this._isArmed(hand, pad.id)) return false;
 
         if (cue) {
-          const deltaMs = nowMs - cue.targetTimeMs - TIMING.LATENCY_OFFSET_MS;
-          if (deltaMs < -TIMING.EARLY_OPEN_MS) return false;
+          if (nowMs < cue.targetTimeMs - TIMING.EARLY_OPEN_MS) return false;
         }
 
         const swept = segmentIntersectsCircle(
@@ -169,6 +234,13 @@ export class HitDetector {
           aspect
         );
         if (!swept) return false;
+
+        const trailGeom = analyzeTrailGeometry(
+          frame.trails?.[hand],
+          shoulderCenter,
+          pad,
+          aspect
+        );
 
         if (strictSparring) {
           if (nowMs - this.lastHitMs[hand] < modeCfg.handCooldownMs) {
@@ -191,12 +263,21 @@ export class HitDetector {
             this.stats.rejectedWaveCat += 1;
             return false;
           }
+          if (trailGeom.classification === 'sweep') {
+            this.stats.rejectedSweeps += 1;
+            this.stats.rejectedWaveCat += 1;
+            this.stats.lastTrailClass = 'sweep';
+            return false;
+          }
         }
 
         const ptHit = pointInCircle(wrist.x, wrist.y, pad.x, pad.y, pad.r, aspect);
         this.stats.sweptHits += 1;
         if (ptHit) this.stats.pointHits += 1;
         else this.stats.tunnelCatches += 1;
+        if (trailGeom.classification === 'dart') this.stats.dartHits += 1;
+        else if (trailGeom.classification === 'sweep') this.stats.sweepHits += 1;
+        this.stats.lastTrailClass = trailGeom.classification;
 
         this._setArmed(hand, pad.id, false);
         this.lastHitMs[hand] = nowMs;
@@ -210,7 +291,8 @@ export class HitDetector {
         let deltaMs = 0;
         if (cue) {
           cue.resolved = true;
-          deltaMs = nowMs - cue.targetTimeMs - TIMING.LATENCY_OFFSET_MS;
+          const idealHitMs = cue.targetTimeMs + reactionOffsetMs;
+          deltaMs = nowMs - idealHitMs;
           const absDelta = Math.abs(deltaMs);
           if (absDelta <= TIMING.PERFECT_MS) {
             grade = 'PERFECT';
@@ -218,11 +300,16 @@ export class HitDetector {
           } else if (absDelta <= TIMING.GOOD_MS) {
             grade = 'GOOD';
             basePoints = SCORING.GOOD;
+          } else if (deltaMs > TIMING.GOOD_MS) {
+            grade = 'LATE';
+            basePoints = SCORING.LATE ?? SCORING.HIT;
           } else {
-            grade = 'HIT';
-            basePoints = SCORING.HIT;
+            grade = 'EARLY';
+            basePoints = SCORING.EARLY ?? SCORING.HIT;
           }
         }
+        this.stats.lastTimingGrade = grade;
+        this.stats.lastDeltaMs = Math.round(deltaMs);
 
         const isPower = speedSw >= powerSpeedSw;
         const offHand = pad.expectedHand !== hand;
@@ -236,6 +323,8 @@ export class HitDetector {
           isPower,
           speedSw,
           deltaMs,
+          trailClass: trailGeom.classification,
+          straightness: trailGeom.straightness,
           sweptOnly: !ptHit,
           cueId: cue ? cue.id : null,
         });

@@ -29,104 +29,146 @@
 
       <div class="hud-group">
         <button id="btn-pause" class="mini hidden" type="button">Pause</button>
+        <button id="btn-rail-toggle" class="mini" type="button">Live Rail</button>
         <button id="btn-options-toggle" class="mini" type="button">⚙ Settings</button>
       </div>
     </header>
 
-    <!-- Quiet Corner Settings Drawer (closed by default) -->
+    <!-- Left Settings & Routine Sidebar (open by default on desktop Ready stage) -->
     <aside id="options-sidebar" class="sidebar-left hidden" aria-label="Game Settings">
       <div class="sidebar-header">
-        <h3>Settings</h3>
-        <button id="btn-options-close" class="mini" type="button" title="Close Settings">Done</button>
+        <div class="hud-group" style="gap: 6px;">
+          <h3>Settings</h3>
+          <span id="settings-lock-badge" class="lock-badge">Editing</span>
+        </div>
+        <button id="btn-options-close" class="mini" type="button" title="Hide Settings">Hide</button>
       </div>
 
-      <div class="section-label">Play Mode</div>
-      <div class="sidebar-stack">
-        <div class="pill-row" style="margin-bottom: 0;">
-          <button id="opt-mode-sparring" class="mini active" type="button" style="flex: 1;">Sparring</button>
-          <button id="opt-mode-flow" class="mini" type="button" style="flex: 1;">Flow / Gentle</button>
-        </div>
-        <div id="playmode-hint" style="font-size: 11px; color: var(--muted); line-height: 1.35;">
-          Sparring requires crisp punches (blocks wave-cat); Flow allows gentle elder-care waves.
-        </div>
-        <label class="toggle-chip">
-          <input id="opt-drift" type="checkbox" checked />
-          <span>Drifting Pads</span>
-        </label>
-        <label class="toggle-chip">
-          <input id="opt-invisible" type="checkbox" />
-          <span>Invisible Until Due (Reaction)</span>
-        </label>
+      <div id="sidebar-action-bar" class="sidebar-action-bar">
+        <button id="btn-lock-start" class="primary" type="button" style="width: 100%;">
+          Lock Settings &amp; Start Round (3:00)
+        </button>
+        <button id="btn-lock-resume" class="primary hidden" type="button" style="width: 100%;">
+          Lock &amp; Resume Round
+        </button>
+        <button id="btn-unlock-settings" class="mini hidden" type="button" style="width: 100%;">
+          Unlock to Edit (Pauses Round)
+        </button>
+        <button id="btn-restart-round" class="mini hidden" type="button" style="width: 100%;">
+          Restart with Current Settings
+        </button>
       </div>
 
-      <div class="section-label">Your Music</div>
-      <div class="sidebar-stack">
-        <div class="pill-row" style="margin-bottom: 0;">
-          <button id="opt-music-tab" class="mini" type="button" style="flex: 1;">My Music (Tab)</button>
-          <button id="opt-music-mic" class="mini" type="button" style="flex: 1;">Room Mic</button>
-        </div>
-        <div class="pill-row" style="margin-bottom: 0;">
-          <button id="opt-music-file" class="mini" type="button" style="flex: 1;">Audio File</button>
-          <button id="opt-music-builtin" class="mini active" type="button" style="flex: 1;">Built-in</button>
-        </div>
-        <input id="music-file-input" type="file" accept="audio/*" class="hidden" />
-        <button id="btn-tap-beat" class="mini hidden" type="button">Tap Beat (BPM Rescue)</button>
-        <div id="music-status-line" style="font-size: 11px; color: var(--muted); line-height: 1.35;">
-          Using built-in beat. Pick My Music (Tab) or Room Mic to box to your own music.
-        </div>
-      </div>
-
-      <div class="section-label">Intensity</div>
-      <div class="pill-col" id="intensity-pills">
-        <button type="button" data-intensity="chill">Chill (108 BPM)</button>
-        <button type="button" data-intensity="normal" class="active">Normal (120 BPM)</button>
-        <button type="button" data-intensity="sweaty">Sweaty (134 BPM)</button>
-      </div>
-
-      <div class="section-label">Tempo &amp; Audio</div>
-      <div class="sidebar-stack">
-        <div class="bpm-control" style="justify-content: space-between; width: 100%; padding: 4px 8px;">
-          <button id="btn-bpm-down" class="mini" type="button" title="Decrease BPM">-</button>
-          <span id="hud-bpm">120 BPM</span>
-          <button id="btn-bpm-up" class="mini" type="button" title="Increase BPM">+</button>
-        </div>
-        <div class="pill-row" style="margin-bottom: 0;">
-          <button id="btn-beat-mode" class="mini" type="button" style="flex: 1;">Beat: Groove</button>
-          <button id="btn-sfx-mute" class="mini" type="button" style="flex: 1;">SFX: On</button>
-        </div>
-      </div>
-
-      <div class="section-label">Play Space &amp; Comfort</div>
-      <div class="sidebar-stack">
-        <div class="bpm-control" style="justify-content: space-between; width: 100%; padding: 4px 8px;">
-          <span style="font-size: 12px; color: var(--muted);">Layout:</span>
-          <div class="hud-group" style="gap: 4px;">
-            <button id="opt-desk-auto" class="mini active" type="button">Auto</button>
-            <button id="opt-desk-desk" class="mini" type="button">Desk</button>
-            <button id="opt-desk-stand" class="mini" type="button">Stand</button>
+      <fieldset id="settings-fieldset" class="settings-fieldset">
+        <div class="section-label">Your Music (Beats)</div>
+        <div class="sidebar-stack">
+          <div class="pill-row" style="margin-bottom: 0;">
+            <button id="opt-music-mic" class="mini active-accent" type="button" style="flex: 1.2;">Room Mic (Speakers)</button>
+            <button id="opt-music-tab" class="mini" type="button" style="flex: 1;">My Music (Tab)</button>
+          </div>
+          <div class="pill-row" style="margin-bottom: 0;">
+            <button id="opt-music-file" class="mini" type="button" style="flex: 1;">Audio File</button>
+            <button id="opt-music-builtin" class="mini active" type="button" style="flex: 1;">Built-in</button>
+          </div>
+          <input id="music-file-input" type="file" accept="audio/*" class="hidden" />
+          <button id="btn-tap-beat" class="mini hidden" type="button">Tap Beat (BPM Rescue)</button>
+          <div id="music-status-line" style="font-size: 11px; color: var(--muted); line-height: 1.35;">
+            Room Mic &amp; Tab sync to ANY song playing. Built-in is fallback.
           </div>
         </div>
-        <label class="toggle-chip">
-          <input id="opt-calm" type="checkbox" />
-          <span>Calm Mode (no burst/shake)</span>
-        </label>
-        <div class="bpm-control" style="justify-content: space-between; width: 100%; padding: 4px 8px;">
-          <span style="font-size: 12px; color: var(--muted);">One-Arm:</span>
-          <div class="hud-group" style="gap: 4px;">
-            <button id="opt-arm-off" class="mini active" type="button">Both</button>
-            <button id="opt-arm-left" class="mini" type="button">L</button>
-            <button id="opt-arm-right" class="mini" type="button">R</button>
+
+        <div class="section-label">Play Mode</div>
+        <div class="sidebar-stack">
+          <div class="pill-row" style="margin-bottom: 0;">
+            <button id="opt-mode-sparring" class="mini active" type="button" style="flex: 1;">Sparring</button>
+            <button id="opt-mode-flow" class="mini" type="button" style="flex: 1;">Flow / Gentle</button>
+          </div>
+          <div id="playmode-hint" style="font-size: 11px; color: var(--muted); line-height: 1.35;">
+            Sparring requires crisp dart punches (blocks sweeps); Flow allows gentle waves.
+          </div>
+          <label class="toggle-chip">
+            <input id="opt-drift" type="checkbox" checked />
+            <span>Drifting Pads</span>
+          </label>
+          <label class="toggle-chip">
+            <input id="opt-invisible" type="checkbox" />
+            <span>Invisible Until Due (Reaction)</span>
+          </label>
+          <label class="toggle-chip">
+            <input id="opt-boxing-labels" type="checkbox" />
+            <span>Show Boxing Labels (1–6)</span>
+          </label>
+        </div>
+
+        <div class="section-label">Pattern Routine</div>
+        <div class="pattern-grid" id="pattern-pills">
+          <button type="button" class="mini active" data-pattern="random">Random Anywhere</button>
+          <button type="button" class="mini" data-pattern="zigzag">Cross Zigzag</button>
+          <button type="button" class="mini" data-pattern="boxing">Boxing Combos</button>
+          <button type="button" class="mini" data-pattern="taichi">Tai Chi Flow</button>
+        </div>
+
+        <div class="section-label">Reaction Offset</div>
+        <div class="sidebar-stack">
+          <div class="bpm-control range-row">
+            <span style="font-size: 11.5px; color: var(--muted);">Post-beat grace:</span>
+            <strong id="hud-reaction-offset" style="font-size: 12px;">300 ms</strong>
+          </div>
+          <input id="opt-reaction-offset" type="range" min="0" max="500" step="25" value="300" />
+        </div>
+
+        <div class="section-label">Intensity</div>
+        <div class="pill-col" id="intensity-pills">
+          <button type="button" data-intensity="chill">Chill (108 BPM)</button>
+          <button type="button" data-intensity="normal" class="active">Normal (120 BPM)</button>
+          <button type="button" data-intensity="sweaty">Sweaty (134 BPM)</button>
+        </div>
+
+        <div class="section-label">Tempo &amp; Audio</div>
+        <div class="sidebar-stack">
+          <div class="bpm-control" style="justify-content: space-between; width: 100%; padding: 4px 8px;">
+            <button id="btn-bpm-down" class="mini" type="button" title="Decrease BPM">-</button>
+            <span id="hud-bpm">120 BPM</span>
+            <button id="btn-bpm-up" class="mini" type="button" title="Increase BPM">+</button>
+          </div>
+          <div class="pill-row" style="margin-bottom: 0;">
+            <button id="btn-beat-mode" class="mini" type="button" style="flex: 1;">Beat: Groove</button>
+            <button id="btn-sfx-mute" class="mini" type="button" style="flex: 1;">SFX: On</button>
           </div>
         </div>
-        <div class="bpm-control" style="justify-content: space-between; width: 100%; padding: 4px 8px;">
-          <span style="font-size: 12px; color: var(--muted);">Cam Dim:</span>
-          <div class="hud-group" style="gap: 4px;">
-            <button id="opt-dim-bright" class="mini" type="button">Bright</button>
-            <button id="opt-dim-balanced" class="mini active" type="button">Mid</button>
-            <button id="opt-dim-dark" class="mini" type="button">Dark</button>
+
+        <div class="section-label">Play Space &amp; Comfort</div>
+        <div class="sidebar-stack">
+          <div class="bpm-control" style="justify-content: space-between; width: 100%; padding: 4px 8px;">
+            <span style="font-size: 12px; color: var(--muted);">Layout:</span>
+            <div class="hud-group" style="gap: 4px;">
+              <button id="opt-desk-auto" class="mini active" type="button">Auto</button>
+              <button id="opt-desk-desk" class="mini" type="button">Desk</button>
+              <button id="opt-desk-stand" class="mini" type="button">Stand</button>
+            </div>
+          </div>
+          <label class="toggle-chip">
+            <input id="opt-calm" type="checkbox" />
+            <span>Calm Mode (no burst/shake)</span>
+          </label>
+          <div class="bpm-control" style="justify-content: space-between; width: 100%; padding: 4px 8px;">
+            <span style="font-size: 12px; color: var(--muted);">One-Arm:</span>
+            <div class="hud-group" style="gap: 4px;">
+              <button id="opt-arm-off" class="mini active" type="button">Both</button>
+              <button id="opt-arm-left" class="mini" type="button">L</button>
+              <button id="opt-arm-right" class="mini" type="button">R</button>
+            </div>
+          </div>
+          <div class="bpm-control" style="justify-content: space-between; width: 100%; padding: 4px 8px;">
+            <span style="font-size: 12px; color: var(--muted);">Cam Dim:</span>
+            <div class="hud-group" style="gap: 4px;">
+              <button id="opt-dim-bright" class="mini" type="button">Bright</button>
+              <button id="opt-dim-balanced" class="mini active" type="button">Mid</button>
+              <button id="opt-dim-dark" class="mini" type="button">Dark</button>
+            </div>
           </div>
         </div>
-      </div>
+      </fieldset>
 
       <div class="section-label">Session</div>
       <div class="sidebar-stack">
@@ -137,10 +179,76 @@
       </div>
     </aside>
 
-    <!-- Quiet Bottom Ready Pill (player can also just punch ANY pad to start) -->
+    <!-- Right Live Telemetry & Coach Rail -->
+    <aside id="live-rail" class="sidebar-right hidden" aria-label="Live Telemetry Rail">
+      <div class="sidebar-header">
+        <h3>Live Rail</h3>
+        <button id="btn-rail-close" class="mini" type="button">Hide</button>
+      </div>
+
+      <div class="rail-card">
+        <div class="rail-card-title">
+          <span>Beat Lock</span>
+          <span id="rail-lock-state" class="lock-badge">BUILT-IN</span>
+        </div>
+        <div class="rail-beat-row">
+          <span id="rail-beat-led" class="beat-led"></span>
+          <div>
+            <div id="rail-bpm" class="rail-big-val">120 BPM</div>
+            <div id="rail-music-source" class="rail-sub">Built-in Beat</div>
+          </div>
+          <button id="btn-rail-tap" class="mini" type="button">Tap Beat</button>
+        </div>
+      </div>
+
+      <div class="rail-card">
+        <div class="rail-card-title">
+          <span>Live Session</span>
+          <span id="rail-reaction" class="rail-sub">300 ms</span>
+        </div>
+        <div class="rail-metric-grid">
+          <div class="rail-metric">
+            <span class="rail-lbl">Score</span>
+            <strong id="rail-score">0</strong>
+          </div>
+          <div class="rail-metric">
+            <span class="rail-lbl">Hits</span>
+            <strong id="rail-hits">0</strong>
+          </div>
+          <div class="rail-metric">
+            <span class="rail-lbl">Streak</span>
+            <strong id="rail-streak">0x</strong>
+          </div>
+          <div class="rail-metric">
+            <span class="rail-lbl">Accuracy</span>
+            <strong id="rail-accuracy">100%</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="rail-card">
+        <div class="rail-card-title">
+          <span>Trail &amp; Timing Coach</span>
+        </div>
+        <div id="rail-coach-text" class="rail-coach-text">
+          Warm up on any pad, then press Lock Settings &amp; Start Round.
+        </div>
+        <div class="rail-sub" style="margin-top: 6px; display: flex; justify-content: space-between;">
+          <span>Darts: <strong id="rail-dart-count" style="color: #fff;">0</strong></span>
+          <span>Sweeps Blocked: <strong id="rail-sweep-count" style="color: #fb923c;">0</strong></span>
+        </div>
+      </div>
+
+      <div class="sidebar-stack" style="margin-top: auto;">
+        <button id="btn-rail-export" class="mini" type="button">Export Session JSON</button>
+        <button id="btn-rail-debug" class="mini" type="button">Debug Overlay (D)</button>
+      </div>
+    </aside>
+
+    <!-- Quiet Bottom Ready Pill -->
     <section id="ready-dock" class="ready-dock hidden">
       <div class="ready-dock-buttons">
-        <button id="btn-quick-start" class="primary" type="button">Start Round (3:00)</button>
+        <button id="btn-quick-start" class="primary" type="button">Lock Settings &amp; Start Round (3:00)</button>
         <button id="btn-start-calibrate" type="button">Calibrate (15s)</button>
       </div>
       <div id="ready-error" class="error-banner hidden" style="margin-top: 4px; width: 100%;"></div>

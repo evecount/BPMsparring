@@ -1,4 +1,4 @@
-export const BUILD_STAMP = 'MVP v0.4 • 2026-12-12';
+export const BUILD_STAMP = 'MVP v0.5 • 2026-12-12';
 
 export const MEDIAPIPE_VERSION = '0.10.14';
 export const MEDIAPIPE_BUNDLE_URL =
@@ -13,21 +13,47 @@ export const HAND_MODEL_URL =
 export const ROUND_DURATION_SEC = 180;
 
 export const TIMING = {
-  PERFECT_MS: 180,
-  GOOD_MS: 350,
+  REACTION_OFFSET_MS: 300,
+  LATENCY_OFFSET_MS: 300,
+  PERFECT_MS: 80,
+  GOOD_MS: 200,
   EARLY_OPEN_MS: 380,
   LATE_GRACE_MS: 420,
-  LATENCY_OFFSET_MS: 80,
 };
 
 export const SCORING = {
   PERFECT: 100,
   GOOD: 60,
   HIT: 30,
+  LATE: 30,
+  EARLY: 30,
   POWER_BONUS: 20,
   OFF_HAND_MULT: 1.0,
   MAX_STREAK_MULT: 3,
   STREAK_STEP: 10,
+};
+
+export const PATTERN_MODES = {
+  random: {
+    id: 'random',
+    label: 'Random Anywhere',
+    description: 'Targets spawn anywhere inside your reach envelope.',
+  },
+  zigzag: {
+    id: 'zigzag',
+    label: 'Cross Zigzag',
+    description: 'Diagonal crossover patterns across high & low.',
+  },
+  boxing: {
+    id: 'boxing',
+    label: 'Boxing Combos',
+    description: 'Structured jab/cross/hook/upper combinations.',
+  },
+  taichi: {
+    id: 'taichi',
+    label: 'Tai Chi Flow',
+    description: 'Slow flowing circular & figure-8 drift sequences.',
+  },
 };
 
 export const PLAY_MODES = {
@@ -83,6 +109,7 @@ export const PADS = {
     id: 1,
     name: 'Jab',
     short: 'JAB',
+    simpleLabel: 'L',
     hand: 'left',
     side: 'left',
     row: 'high',
@@ -94,6 +121,7 @@ export const PADS = {
     id: 2,
     name: 'Cross',
     short: 'CROSS',
+    simpleLabel: 'R',
     hand: 'right',
     side: 'right',
     row: 'high',
@@ -105,6 +133,7 @@ export const PADS = {
     id: 3,
     name: 'Left Hook',
     short: 'L HOOK',
+    simpleLabel: 'L',
     hand: 'left',
     side: 'left',
     row: 'mid',
@@ -116,6 +145,7 @@ export const PADS = {
     id: 4,
     name: 'Right Hook',
     short: 'R HOOK',
+    simpleLabel: 'R',
     hand: 'right',
     side: 'right',
     row: 'mid',
@@ -127,6 +157,7 @@ export const PADS = {
     id: 5,
     name: 'Left Upper',
     short: 'L UPPER',
+    simpleLabel: 'L',
     hand: 'left',
     side: 'left',
     row: 'low',
@@ -138,6 +169,7 @@ export const PADS = {
     id: 6,
     name: 'Right Upper',
     short: 'R UPPER',
+    simpleLabel: 'R',
     hand: 'right',
     side: 'right',
     row: 'low',

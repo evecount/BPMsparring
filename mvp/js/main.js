@@ -1,7 +1,12 @@
 import { AudioEngine } from './audio.js';
-import { CalibrationManager, applyPadDrift, isDeskLayout } from './calibration.js';
+import {
+  CalibrationManager,
+  applyPadDrift,
+  isDeskLayout,
+  sampleRandomPadPosition,
+} from './calibration.js';
 import { RoundDirector } from './choreography.js';
-import { BUILD_STAMP, INTENSITIES, PLAY_MODES } from './config.js';
+import { BUILD_STAMP, INTENSITIES, PATTERN_MODES, PLAY_MODES, TIMING } from './config.js';
 import { ViewportMapper } from './coords.js';
 import { HitDetector } from './hit-detection.js';
 import { MusicSyncEngine } from './music-sync.js';
@@ -25,15 +30,26 @@ const el = {
   hudStatusText: document.getElementById('hud-status-text'),
   hudTimer: document.getElementById('hud-timer'),
   btnOptionsToggle: document.getElementById('btn-options-toggle'),
+  btnRailToggle: document.getElementById('btn-rail-toggle'),
   btnPause: document.getElementById('btn-pause'),
 
   optionsSidebar: document.getElementById('options-sidebar'),
   btnOptionsClose: document.getElementById('btn-options-close'),
+  settingsLockBadge: document.getElementById('settings-lock-badge'),
+  settingsFieldset: document.getElementById('settings-fieldset'),
+  btnLockStart: document.getElementById('btn-lock-start'),
+  btnLockResume: document.getElementById('btn-lock-resume'),
+  btnUnlockSettings: document.getElementById('btn-unlock-settings'),
+  btnRestartRound: document.getElementById('btn-restart-round'),
   optModeSparring: document.getElementById('opt-mode-sparring'),
   optModeFlow: document.getElementById('opt-mode-flow'),
   playModeHint: document.getElementById('playmode-hint'),
   optDrift: document.getElementById('opt-drift'),
   optInvisible: document.getElementById('opt-invisible'),
+  optBoxingLabels: document.getElementById('opt-boxing-labels'),
+  patternPills: document.getElementById('pattern-pills'),
+  optReactionOffset: document.getElementById('opt-reaction-offset'),
+  hudReactionOffset: document.getElementById('hud-reaction-offset'),
   optMusicTab: document.getElementById('opt-music-tab'),
   optMusicMic: document.getElementById('opt-music-mic'),
   optMusicFile: document.getElementById('opt-music-file'),
@@ -61,6 +77,24 @@ const el = {
   btnExportSession: document.getElementById('btn-export-session'),
   btnDebugToggle: document.getElementById('btn-debug-toggle'),
   btnStopCamera: document.getElementById('btn-stop-camera'),
+
+  liveRail: document.getElementById('live-rail'),
+  btnRailClose: document.getElementById('btn-rail-close'),
+  railLockState: document.getElementById('rail-lock-state'),
+  railBeatLed: document.getElementById('rail-beat-led'),
+  railBpm: document.getElementById('rail-bpm'),
+  railMusicSource: document.getElementById('rail-music-source'),
+  btnRailTap: document.getElementById('btn-rail-tap'),
+  railReaction: document.getElementById('rail-reaction'),
+  railScore: document.getElementById('rail-score'),
+  railHits: document.getElementById('rail-hits'),
+  railStreak: document.getElementById('rail-streak'),
+  railAccuracy: document.getElementById('rail-accuracy'),
+  railCoachText: document.getElementById('rail-coach-text'),
+  railDartCount: document.getElementById('rail-dart-count'),
+  railSweepCount: document.getElementById('rail-sweep-count'),
+  btnRailExport: document.getElementById('btn-rail-export'),
+  btnRailDebug: document.getElementById('btn-rail-debug'),
 
   readyDock: document.getElementById('ready-dock'),
   btnQuickStart: document.getElementById('btn-quick-start'),
@@ -125,14 +159,21 @@ const director = new RoundDirector();
 const state = {
   screen: 'landing', // 'landing' | 'ready' | 'calibrating' | 'playing' | 'end'
   playMode: 'sparring', // 'sparring' | 'flow'
+  patternMode: 'random', // 'random' | 'zigzag' | 'boxing' | 'taichi'
+  reactionOffsetMs: TIMING.REACTION_OFFSET_MS,
   driftPads: true,
   invisiblePads: false,
+  showBoxingLabels: false,
+  preferredMusicSource: 'builtin',
+  settingsLocked: false,
   intensity: 'normal',
   deskMode: 'auto', // 'auto' | 'desk' | 'standing'
   oneArm: 'off',
   calmMode: false,
   videoDim: 'balanced',
-  optionsOpen: false, // Closed by default
+  optionsOpen: typeof window !== 'undefined' ? window.innerWidth >= 1180 : true,
+  railOpen: typeof window !== 'undefined' ? window.innerWidth >= 1180 : true,
+  coachMessage: 'Warm up on any pad, then press Lock Settings & Start Round.',
   freePunchMode: false,
   modelStatus: 'idle', // 'idle' | 'loading' | 'ready' | 'error'
   modelStatusText: 'Ready',
@@ -154,8 +195,16 @@ function loadSavedSettings() {
     if (!raw) return;
     const s = JSON.parse(raw);
     if (s.playMode && PLAY_MODES[s.playMode]) state.playMode = s.playMode;
+    if (s.patternMode && PATTERN_MODES[s.patternMode]) state.patternMode = s.patternMode;
+    if (typeof s.reactionOffsetMs === 'number') {
+      state.reactionOffsetMs = Math.min(500, Math.max(0, s.reactionOffsetMs));
+    }
     if (typeof s.driftPads === 'boolean') state.driftPads = s.driftPads;
     if (typeof s.invisiblePads === 'boolean') state.invisiblePads = s.invisiblePads;
+    if (typeof s.showBoxingLabels === 'boolean') state.showBoxingLabels = s.showBoxingLabels;
+    if (['builtin', 'mic', 'tab', 'file'].includes(s.preferredMusicSource)) {
+      state.preferredMusicSource = s.preferredMusicSource;
+    }
     if (s.intensity && INTENSITIES[s.intensity]) state.intensity = s.intensity;
     if (['auto', 'desk', 'standing'].includes(s.deskMode)) state.deskMode = s.deskMode;
     if (['off', 'left', 'right'].includes(s.oneArm)) state.oneArm = s.oneArm;
@@ -175,8 +224,12 @@ function saveSettings() {
       SETTINGS_STORAGE_KEY,
       JSON.stringify({
         playMode: state.playMode,
+        patternMode: state.patternMode,
+        reactionOffsetMs: state.reactionOffsetMs,
         driftPads: state.driftPads,
         invisiblePads: state.invisiblePads,
+        showBoxingLabels: state.showBoxingLabels,
+        preferredMusicSource: state.preferredMusicSource,
         intensity: state.intensity,
         deskMode: state.deskMode,
         oneArm: state.oneArm,
@@ -196,13 +249,19 @@ function applySavedSettingsToControls() {
   for (const b of el.intensityPills.querySelectorAll('button')) {
     b.classList.toggle('active', b.dataset.intensity === state.intensity);
   }
+  for (const b of el.patternPills.querySelectorAll('button[data-pattern]')) {
+    b.classList.toggle('active', b.dataset.pattern === state.patternMode);
+  }
   el.optModeSparring.classList.toggle('active', state.playMode === 'sparring');
   el.optModeFlow.classList.toggle('active', state.playMode === 'flow');
   el.optDrift.checked = state.driftPads;
   el.optInvisible.checked = state.invisiblePads;
+  el.optBoxingLabels.checked = state.showBoxingLabels;
+  el.optReactionOffset.value = String(state.reactionOffsetMs);
+  el.hudReactionOffset.textContent = `${state.reactionOffsetMs} ms`;
   el.playModeHint.textContent =
     state.playMode === 'sparring'
-      ? 'Sparring requires crisp punches (blocks wave-cat); Flow allows gentle elder-care waves.'
+      ? 'Sparring requires crisp dart punches (blocks sweeps); Flow allows gentle waves.'
       : 'Flow / Gentle: forgiving wave detection for easy elder-care & warm-up movement.';
   el.optCalm.checked = state.calmMode;
   el.optDeskAuto.classList.toggle('active', state.deskMode === 'auto');
@@ -273,15 +332,26 @@ function syncUiVisibility() {
   el.readyDock.classList.toggle('hidden', state.screen !== 'ready');
   el.calBanner.classList.toggle('hidden', state.screen !== 'calibrating');
   el.optionsSidebar.classList.toggle('hidden', !inArena || !state.optionsOpen);
+  el.liveRail.classList.toggle('hidden', !inArena || !state.railOpen || state.debug.enabled);
   el.debugDrawer.classList.toggle('hidden', !inArena || !state.debug.enabled);
+
+  const lockedNow = state.screen === 'playing' && state.settingsLocked;
+  el.settingsFieldset.disabled = lockedNow;
+  el.settingsLockBadge.textContent = lockedNow ? 'Locked' : 'Editing';
+  el.settingsLockBadge.classList.toggle('locked', lockedNow);
+  el.btnLockStart.classList.toggle('hidden', state.screen !== 'ready');
+  el.btnUnlockSettings.classList.toggle('hidden', !(state.screen === 'playing' && state.settingsLocked));
+  el.btnLockResume.classList.toggle('hidden', !(state.screen === 'playing' && !state.settingsLocked));
+  el.btnRestartRound.classList.toggle('hidden', state.screen !== 'playing');
 
   el.hudTimer.classList.toggle('hidden', state.screen !== 'playing');
   el.btnPause.classList.toggle('hidden', state.screen !== 'playing');
 
   const isPaused = state.screen === 'playing' && director.paused;
-  el.pausePill.classList.toggle('hidden', !isPaused);
+  el.pausePill.classList.toggle('hidden', !isPaused || !state.settingsLocked);
 
   el.btnOptionsToggle.classList.toggle('active', state.optionsOpen);
+  el.btnRailToggle.classList.toggle('active', state.railOpen && !state.debug.enabled);
   el.btnDebugToggle.classList.toggle('active', state.debug.enabled);
   el.btnPause.textContent = director.paused ? 'Resume' : 'Pause';
 
@@ -364,25 +434,48 @@ function logSessionEvent(type, data = {}) {
 }
 
 function handleScheduledBeat(beatInfo) {
-  const cue = director.onBeat(beatInfo);
+  const basePads = calibration.getActivePads({
+    intensity: state.intensity,
+    seated: effectiveSeated(),
+    oneArm: state.oneArm,
+    deskMode: state.deskMode,
+    aspect: mapper.aspect,
+  });
+  const profileSnapshot = {
+    ...calibration.profile,
+    shoulderCenter: calibration.liveCenter,
+    shoulderWidth: calibration.liveShoulderWidth,
+    faceWidth: calibration.liveFaceWidth,
+  };
+  const mergedForSample = { ...basePads };
+  for (const [k, pos] of Object.entries(director.padOverrides || {})) {
+    if (mergedForSample[k]) mergedForSample[k] = { ...mergedForSample[k], ...pos };
+  }
+
+  const cue = director.onBeat({
+    ...beatInfo,
+    positionSampler: (padId) =>
+      sampleRandomPadPosition(padId, profileSnapshot, mergedForSample, {
+        intensity: state.intensity,
+        seated: effectiveSeated(),
+        oneArm: state.oneArm,
+        deskMode: state.deskMode,
+        aspect: mapper.aspect,
+      }),
+  });
   audio.setRestBar(director.isRestBar);
   if (cue) {
+    const ov = director.padOverrides[cue.padId];
+    const pad = ov ? { ...basePads[cue.padId], ...ov } : basePads[cue.padId];
     logSessionEvent('cue_spawn', {
       cueId: cue.id,
       padId: cue.padId,
       targetTimeMs: Math.round(cue.targetTimeMs),
+      patternMode: state.patternMode,
+      x: pad ? Number(pad.x.toFixed(3)) : null,
+      y: pad ? Number(pad.y.toFixed(3)) : null,
     });
-  }
-  if (cue && !state.calmMode) {
-    const pads = calibration.getActivePads({
-      intensity: state.intensity,
-      seated: effectiveSeated(),
-      oneArm: state.oneArm,
-      deskMode: state.deskMode,
-      aspect: mapper.aspect,
-    });
-    const pad = pads[cue.padId];
-    if (pad) {
+    if (!state.calmMode && pad) {
       const c = mapper.normToCanvas(pad.x, pad.y);
       particles.clearNearPad(c.x, c.y, mapper.normLenToPx(pad.r));
     }
@@ -402,25 +495,74 @@ function beginRound() {
   calibration.resetLiveCenter();
   state.trackingLostSinceMs = null;
   state.autoPausedForTracking = false;
-  state.optionsOpen = false;
+  state.settingsLocked = true;
+  if (window.innerWidth < 1180) {
+    state.optionsOpen = false;
+  }
+  state.coachMessage =
+    state.patternMode === 'taichi'
+      ? 'Flow through each target smoothly with your breath.'
+      : 'Snap out on cue (+' + state.reactionOffsetMs + 'ms reaction grace) -> return to guard.';
   state.lastPointerActivityMs = performance.now();
 
   director.start({
     intensity: state.intensity,
     seated: effectiveSeated(),
     oneArm: state.oneArm,
+    patternMode: state.patternMode,
+    reactionOffsetMs: state.reactionOffsetMs,
   });
   logSessionEvent('round_start', {
     playMode: state.playMode,
+    patternMode: state.patternMode,
+    reactionOffsetMs: state.reactionOffsetMs,
     intensity: state.intensity,
     musicSource: musicSync.source,
     driftPads: state.driftPads,
     invisiblePads: state.invisiblePads,
+    showBoxingLabels: state.showBoxingLabels,
   });
 
   state.screen = 'playing';
   const cfg = INTENSITIES[state.intensity] || INTENSITIES.normal;
   startBeatScheduler(audio.bpm || cfg.defaultBpm, 0);
+  syncUiVisibility();
+}
+
+async function lockSettingsAndStart() {
+  clearAllErrors();
+  if (state.preferredMusicSource === 'mic' && musicSync.source !== 'mic') {
+    await selectMusicSource('mic');
+  }
+  beginRound();
+}
+
+function unlockSettingsForEditing() {
+  state.settingsLocked = false;
+  state.optionsOpen = true;
+  if (state.screen === 'playing' && !director.paused) {
+    director.pause(performance.now());
+    audio.stopBeats();
+  }
+  state.coachMessage = 'Settings unlocked (round paused). Adjust and click Lock & Resume Round.';
+  syncUiVisibility();
+}
+
+function lockAndResumeRound() {
+  if (state.screen !== 'playing') {
+    lockSettingsAndStart();
+    return;
+  }
+  const now = performance.now();
+  state.settingsLocked = true;
+  director.intensity = state.intensity;
+  director.seated = effectiveSeated();
+  director.oneArm = state.oneArm;
+  director.patternMode = state.patternMode;
+  director.reactionOffsetMs = state.reactionOffsetMs;
+  director.resume(now);
+  startBeatScheduler(audio.bpm, audio.beatIndex);
+  state.coachMessage = 'Settings locked — round resumed!';
   syncUiVisibility();
 }
 
@@ -448,6 +590,7 @@ function enterReadyStage() {
   audio.stopBeats();
   director.active = false;
   hitDetector.reset();
+  state.settingsLocked = false;
   state.screen = 'ready';
   syncUiVisibility();
 }
@@ -495,7 +638,9 @@ el.btnAllowCamera.addEventListener('click', async () => {
     await tracker.startCamera(el.video, tracker.requestedResolution);
     hitDetector.reset();
     state.screen = 'ready';
-    state.optionsOpen = false;
+    state.settingsLocked = false;
+    state.optionsOpen = window.innerWidth >= 1180;
+    state.railOpen = window.innerWidth >= 1180;
     state.debug.enabled = false;
     setStatusBadge('loading', 'Loading Pose Lite…');
     syncUiVisibility();
@@ -521,18 +666,40 @@ el.btnAllowCamera.addEventListener('click', async () => {
   }
 });
 
-// Ready stage controls
-el.btnQuickStart.addEventListener('click', beginRound);
+// Ready & Sidebar Lock/Start controls
+el.btnQuickStart.addEventListener('click', lockSettingsAndStart);
+el.btnLockStart.addEventListener('click', lockSettingsAndStart);
+el.btnUnlockSettings.addEventListener('click', unlockSettingsForEditing);
+el.btnLockResume.addEventListener('click', lockAndResumeRound);
+el.btnRestartRound.addEventListener('click', lockSettingsAndStart);
 el.btnStartCalibrate.addEventListener('click', startCalibrationWithCamera);
 
-// Settings drawer controls
+// Settings drawer & Right Live Rail toggles
 el.btnOptionsToggle.addEventListener('click', () => {
+  if (state.screen === 'playing' && state.settingsLocked && !state.optionsOpen) {
+    unlockSettingsForEditing();
+    return;
+  }
   state.optionsOpen = !state.optionsOpen;
   state.lastPointerActivityMs = performance.now();
   syncUiVisibility();
 });
 el.btnOptionsClose.addEventListener('click', () => {
   state.optionsOpen = false;
+  syncUiVisibility();
+});
+el.btnRailToggle.addEventListener('click', () => {
+  state.railOpen = !state.railOpen;
+  syncUiVisibility();
+});
+el.btnRailClose.addEventListener('click', () => {
+  state.railOpen = false;
+  syncUiVisibility();
+});
+el.btnRailTap.addEventListener('click', () => el.btnTapBeat.click());
+el.btnRailExport.addEventListener('click', () => el.btnExportSession.click());
+el.btnRailDebug.addEventListener('click', () => {
+  state.debug.enabled = !state.debug.enabled;
   syncUiVisibility();
 });
 
@@ -542,9 +709,10 @@ function setPlayMode(mode) {
   el.optModeFlow.classList.toggle('active', state.playMode === 'flow');
   el.optDrift.checked = state.driftPads;
   el.optInvisible.checked = state.invisiblePads;
+  el.optBoxingLabels.checked = state.showBoxingLabels;
   el.playModeHint.textContent =
     state.playMode === 'sparring'
-      ? 'Sparring requires crisp punches (blocks wave-cat); Flow allows gentle elder-care waves.'
+      ? 'Sparring requires crisp dart punches (blocks sweeps); Flow allows gentle waves.'
       : 'Flow / Gentle: forgiving wave detection for easy elder-care & warm-up movement.';
   hitDetector.reset();
   saveSettings();
@@ -557,6 +725,24 @@ el.optDrift.addEventListener('change', () => {
 });
 el.optInvisible.addEventListener('change', () => {
   state.invisiblePads = el.optInvisible.checked;
+  saveSettings();
+});
+el.optBoxingLabels.addEventListener('change', () => {
+  state.showBoxingLabels = el.optBoxingLabels.checked;
+  saveSettings();
+});
+el.patternPills.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-pattern]');
+  if (!btn || !PATTERN_MODES[btn.dataset.pattern]) return;
+  state.patternMode = btn.dataset.pattern;
+  for (const b of el.patternPills.querySelectorAll('button[data-pattern]')) {
+    b.classList.toggle('active', b === btn);
+  }
+  saveSettings();
+});
+el.optReactionOffset.addEventListener('input', () => {
+  state.reactionOffsetMs = Number(el.optReactionOffset.value) || 0;
+  el.hudReactionOffset.textContent = `${state.reactionOffsetMs} ms`;
   saveSettings();
 });
 
@@ -586,6 +772,7 @@ function updateMusicStatusLine() {
 }
 
 async function selectMusicSource(src, file = null) {
+  state.preferredMusicSource = src;
   try {
     if (src === 'builtin') {
       musicSync.stop();
@@ -876,16 +1063,22 @@ function handleHits(hits, pads, nowMs, isReadyPreview = false) {
 
     if (!isReadyPreview && state.screen === 'playing' && !state.freePunchMode) {
       const outcome = director.applyHit(hit);
+      const roundedDelta = Math.round(hit.deltaMs);
+      const deltaStr = roundedDelta >= 0 ? `+${roundedDelta}ms` : `${roundedDelta}ms`;
+      const formTag = hit.trailClass === 'dart' ? 'Crisp Dart ✓' : hit.trailClass;
+      state.coachMessage = `${hit.grade} (${deltaStr}) • ${formTag}`;
       logSessionEvent('hit', {
         padId: hit.padId,
         hand: hit.hand,
         grade: hit.grade,
-        deltaMs: Math.round(hit.deltaMs),
+        deltaMs: roundedDelta,
+        trailClass: hit.trailClass,
+        straightness: Number((hit.straightness || 1).toFixed(2)),
         speedSw: Number(hit.speedSw.toFixed(2)),
         sweptOnly: hit.sweptOnly,
         points: outcome.points,
       });
-      const sub = hit.isPower ? 'POWER +20' : '';
+      const sub = hit.isPower ? `${deltaStr} • POWER +20` : deltaStr;
       renderer.triggerPopup(c.x, c.y - padPxR * 0.5, hit.grade, pad.color, sub, nowMs);
 
       if (!state.calmMode) {
@@ -921,7 +1114,9 @@ function handleHits(hits, pads, nowMs, isReadyPreview = false) {
         }
       }
     } else {
-      const label = hit.sweptOnly ? 'SWEPT!' : pad.short;
+      const formLabel = hit.trailClass === 'dart' ? 'Dart ✓' : hit.trailClass;
+      state.coachMessage = `Warm-up ${pad.simpleLabel || pad.short} • ${formLabel}`;
+      const label = state.showBoxingLabels ? pad.short : pad.simpleLabel || pad.short;
       renderer.triggerPopup(
         c.x,
         c.y - padPxR * 0.4,
@@ -941,6 +1136,46 @@ function handleHits(hits, pads, nowMs, isReadyPreview = false) {
         );
       }
     }
+  }
+}
+
+function updateLiveRailUi(nowMs) {
+  const lock = musicSync.getLockStatus();
+  const activeBpm = musicSync.source === 'builtin' ? audio.bpm : lock.bpm;
+  el.railBpm.textContent = `${activeBpm} BPM`;
+  el.railMusicSource.textContent =
+    musicSync.source === 'builtin'
+      ? 'Built-in Beat'
+      : musicSync.source === 'mic'
+        ? 'Room Mic (Speakers)'
+        : musicSync.source === 'tab'
+          ? 'Tab Audio'
+          : musicSync.fileName || 'Audio File';
+  el.railLockState.textContent =
+    musicSync.source === 'builtin' ? 'BUILT-IN' : String(lock.lockState || 'listening').toUpperCase();
+  el.railLockState.classList.toggle('locked', lock.lockState === 'locked');
+
+  const beatPeriodMs = 60000 / Math.max(60, activeBpm);
+  const pulseRefMs =
+    musicSync.source === 'builtin'
+      ? audio.isPlaying && (nowMs % beatPeriodMs) < 140
+      : lock.lastBeatPulseMs > 0 && nowMs - lock.lastBeatPulseMs < 150;
+  el.railBeatLed.classList.toggle('pulse', Boolean(pulseRefMs));
+
+  const total = director.hits + director.misses;
+  const accPct = total > 0 ? Math.round((director.hits / total) * 100) : 100;
+  el.railScore.textContent = director.score.toLocaleString();
+  el.railHits.textContent = String(director.hits);
+  el.railStreak.textContent = `${director.streak}x`;
+  el.railAccuracy.textContent = `${accPct}%`;
+  el.railReaction.textContent = `${state.reactionOffsetMs} ms`;
+  el.railDartCount.textContent = String(hitDetector.stats.dartHits || 0);
+  el.railSweepCount.textContent = String(hitDetector.stats.rejectedSweeps || 0);
+
+  if (hitDetector.stats.lastTrailClass === 'sweep' && state.playMode === 'sparring') {
+    el.railCoachText.textContent = 'Sweep blocked — snap straight out & pull back to guard!';
+  } else {
+    el.railCoachText.textContent = state.coachMessage;
   }
 }
 
@@ -989,7 +1224,9 @@ function mainLoop(nowMs) {
     basePads,
     nowMs,
     state.driftPads && state.screen === 'playing',
-    aspect
+    aspect,
+    state.patternMode,
+    state.screen === 'playing' ? director.padOverrides : null
   );
 
   // Continuously keep live music PLL warm on Ready stage too
@@ -1002,7 +1239,7 @@ function mainLoop(nowMs) {
   }
 
   if (state.screen === 'ready') {
-    // Punch ANY active pad on Ready stage to learn knuckle points and launch the round immediately!
+    // Warm-up punch feedback ONLY — player starts explicitly via "Lock Settings & Start Round"
     const hits = hitDetector.detectHits({
       frame,
       pads,
@@ -1011,15 +1248,14 @@ function mainLoop(nowMs) {
       shoulderWidth: calibration.liveShoulderWidth,
       aspect,
       playMode: state.playMode,
+      patternMode: state.patternMode,
+      reactionOffsetMs: state.reactionOffsetMs,
       freePunchMode: true,
       enforcePlayMode: false,
       nowMs,
     });
     if (hits.length > 0) {
       handleHits(hits, pads, nowMs, true);
-      if (!state.freePunchMode && !state.optionsOpen && !state.debug.enabled) {
-        beginRound();
-      }
     }
   } else if (state.screen === 'playing') {
     // Fade top HUD bar quietly during uninterrupted play
@@ -1079,6 +1315,8 @@ function mainLoop(nowMs) {
         shoulderWidth: calibration.liveShoulderWidth,
         aspect,
         playMode: state.playMode,
+        patternMode: state.patternMode,
+        reactionOffsetMs: state.reactionOffsetMs,
         freePunchMode: state.freePunchMode,
         enforcePlayMode: state.freePunchMode,
         nowMs,
@@ -1098,8 +1336,16 @@ function mainLoop(nowMs) {
     el.topBar.classList.remove('faded');
   }
 
-  const leftInset = state.optionsOpen ? 296 : 0;
-  const rightInset = state.debug.enabled ? window.innerWidth - 356 : 0;
+  if (state.screen === 'ready' || state.screen === 'playing' || state.screen === 'calibrating') {
+    updateLiveRailUi(nowMs);
+  }
+
+  const leftInset = state.optionsOpen ? 282 : 0;
+  const rightInset = state.debug.enabled
+    ? window.innerWidth - 356
+    : state.railOpen
+      ? window.innerWidth - 274
+      : 0;
 
   const modeCfg = PLAY_MODES[state.playMode] || PLAY_MODES.sparring;
   const musicLabel =
@@ -1117,15 +1363,15 @@ function mainLoop(nowMs) {
     calibrationUi: calUi,
     readyPrompt:
       state.screen === 'ready'
-        ? state.optionsOpen || state.debug.enabled
-          ? 'TEST-PUNCH ANY PAD!'
-          : 'PUNCH ANY PAD TO START!'
+        ? 'WARM UP & CLICK LOCK SETTINGS TO START!'
         : '',
     trainingHint:
       state.screen === 'ready'
-        ? state.playMode === 'sparring'
-          ? 'Snap out to hit → pull back to guard. Either hand scores!'
-          : 'Flow / Gentle: wave smoothly through any pad!'
+        ? state.patternMode === 'taichi'
+          ? 'Tai Chi Flow: glide smoothly through each L / R target.'
+          : state.playMode === 'sparring'
+            ? `Sparring (+${state.reactionOffsetMs}ms grace): snap out dart punches & return to guard!`
+            : 'Flow / Gentle: wave smoothly through any L / R pad!'
         : '',
     shoulderCenter: calibration.liveCenter,
     shoulderWidth: calibration.liveShoulderWidth,
@@ -1134,6 +1380,8 @@ function mainLoop(nowMs) {
     videoScrimAlpha: SCRIM_ALPHA[state.videoDim] ?? SCRIM_ALPHA.balanced,
     padIdleAlpha: modeCfg.padIdleAlpha,
     invisiblePads: state.invisiblePads && state.screen === 'playing',
+    showBoxingLabels: state.showBoxingLabels,
+    reactionOffsetMs: state.reactionOffsetMs,
     debug: state.debug.enabled
       ? {
           enabled: true,
@@ -1167,10 +1415,15 @@ window.__BPMSPARRING__ = Object.freeze({
       buildStamp: BUILD_STAMP,
       screen: state.screen,
       playMode: state.playMode,
+      patternMode: state.patternMode,
+      reactionOffsetMs: state.reactionOffsetMs,
+      showBoxingLabels: state.showBoxingLabels,
+      settingsLocked: state.settingsLocked,
       driftPads: state.driftPads,
       invisiblePads: state.invisiblePads,
       accuracyPct,
       musicSource: musicSync.source,
+      musicLock: musicSync.getLockStatus(),
       detectedBpm: musicSync.source === 'builtin' ? audio.bpm : musicSync.getBpm(),
       musicSilenceWarning: musicSync.silenceWarning,
       trackerMode: tracker.mode,
@@ -1182,6 +1435,12 @@ window.__BPMSPARRING__ = Object.freeze({
       aspect: mapper.aspect,
       metrics: { ...tracker.metrics },
       hitStats: { ...hitDetector.stats },
+      trailStats: {
+        dartHits: hitDetector.stats.dartHits,
+        sweepHits: hitDetector.stats.sweepHits,
+        rejectedSweeps: hitDetector.stats.rejectedSweeps,
+        lastTrailClass: hitDetector.stats.lastTrailClass,
+      },
       score: director.score,
       hits: director.hits,
       streak: director.streak,

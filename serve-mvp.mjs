@@ -2,7 +2,16 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BUILD_STAMP, INTENSITIES, PADS, PLAY_MODES, ROUND_DURATION_SEC, SCORING, TIMING } from './mvp/js/config.js';
+import {
+  BUILD_STAMP,
+  INTENSITIES,
+  PADS,
+  PATTERN_MODES,
+  PLAY_MODES,
+  ROUND_DURATION_SEC,
+  SCORING,
+  TIMING,
+} from './mvp/js/config.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.join(__dirname, 'mvp');
@@ -22,18 +31,18 @@ const MIME_TYPES = {
 };
 
 const MODULES_SUMMARY = [
-  { file: 'js/config.js', role: 'BUILD_STAMP, MediaPipe CDN URLs, TIMING, SCORING, INTENSITIES, PADS' },
+  { file: 'js/config.js', role: 'BUILD_STAMP, REACTION_OFFSET_MS (300ms), PATTERN_MODES, PLAY_MODES, INTENSITIES, PADS (L/R + boxing)' },
   { file: 'js/coords.js', role: 'aspectDist() + ViewportMapper letterboxed coordinate space' },
   { file: 'js/one-euro.js', role: 'OneEuroFilter + WristFilter (unpredicted hit coords, 40ms predicted visual coords)' },
-  { file: 'js/tracker.js', role: 'VisionTracker (Pose Lite, HandLandmarker, Mouse), soft getUserMedia fallback, knuckle-forward computation' },
-  { file: 'js/calibration.js', role: 'isDeskLayout(), buildPadLayout() with face keep-out, CalibrationManager 4-step flow' },
-  { file: 'js/hit-detection.js', role: 'Aspect-corrected swept segment collision, Sparring anti-wave-cat vs Flow/Gentle elder-care, earliest hit window, 1.6x re-arm hysteresis' },
+  { file: 'js/tracker.js', role: 'VisionTracker (640x480 default, Pose Lite + ear faceWidth, HandLandmarker, Mouse), knuckle-forward tracking' },
+  { file: 'js/calibration.js', role: 'computeReachEnvelope() faceWidth scaling, sampleRandomPadPosition(), applyPadDrift() incl. Tai Chi flow' },
+  { file: 'js/hit-detection.js', role: 'analyzeTrailGeometry() dart vs sweep classifier, reaction-offset timing (PERFECT +-80ms / GOOD +-200ms), Sparring vs Flow' },
   { file: 'js/audio.js', role: 'AudioEngine lookahead scheduler (Groove/Metronome/Mute), pad-pitched thock SFX, milestone chimes' },
-  { file: 'js/music-sync.js', role: 'BeatGridPLL + MusicSyncEngine (Tab/System audio, Room Mic, Local File, spectral-flux onset + predicted beat grid, Tap-Beat rescue, silence detection)' },
-  { file: 'js/choreography.js', role: 'RoundDirector 180s pacing, warm-up/rest bars, One-Arm combo pools, pause-safe cue shifting' },
+  { file: 'js/music-sync.js', role: 'Song-agnostic 3-band weighted spectral flux + BeatGridPLL (65-165 BPM, lockState, Room Mic / Tab / File)' },
+  { file: 'js/choreography.js', role: 'RoundDirector with Random Anywhere, Cross Zigzag, Boxing Combos, Tai Chi Flow & reactionOffsetMs expiration' },
   { file: 'js/particles.js', role: 'Pre-rendered offscreen 96x96 emoji sprites, 120-particle pool rendered under cues' },
-  { file: 'js/renderer.js', role: 'GameRenderer stream-driven mirrored video, big knuckle markers, debug grid + 1:1 hit outline' },
-  { file: 'js/main.js', role: 'State machine, transactional mode switching, Punch-Any-Pad-to-Start, getSnapshot(), local conduit bridge' },
+  { file: 'js/renderer.js', role: 'GameRenderer L/R simplified labels + reaction-window strike halo + debug grid' },
+  { file: 'js/main.js', role: 'Explicit Lock Settings & Start Round flow, Left Settings + Right Live Rail sidebars, getSnapshot(), local conduit bridge' },
 ];
 
 let liveState = null;
@@ -154,6 +163,7 @@ const server = http.createServer(async (req, res) => {
         timing: TIMING,
         scoring: SCORING,
         playModes: PLAY_MODES,
+        patternModes: PATTERN_MODES,
         intensities: INTENSITIES,
         pads: PADS,
         endpoints: {

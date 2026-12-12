@@ -391,13 +391,177 @@ button.mini {
   left: 12px;
   bottom: 16px;
   z-index: 24;
-  width: 270px;
+  width: 256px;
   background: rgba(7, 11, 20, 0.9);
   border: 1px solid rgba(148, 163, 184, 0.3);
   border-radius: 14px;
   padding: 12px 14px;
   overflow-y: auto;
   backdrop-filter: blur(8px);
+}
+
+.sidebar-action-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+
+.settings-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.settings-fieldset:disabled {
+  opacity: 0.56;
+  pointer-events: none;
+}
+
+.lock-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(0, 229, 255, 0.14);
+  border: 1px solid rgba(0, 229, 255, 0.45);
+  color: #67e8f9;
+}
+
+.lock-badge.locked {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(34, 197, 94, 0.55);
+  color: #86efac;
+}
+
+.pattern-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.range-row {
+  justify-content: space-between;
+  width: 100%;
+  padding: 4px 8px;
+}
+
+#opt-reaction-offset {
+  width: 100%;
+  accent-color: var(--left);
+}
+
+button.active-accent {
+  border-color: rgba(255, 120, 78, 0.65);
+}
+
+/* Right Live Telemetry Rail */
+.sidebar-right {
+  position: fixed;
+  top: 74px;
+  right: 12px;
+  bottom: 16px;
+  z-index: 24;
+  width: 248px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: rgba(7, 11, 20, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 14px;
+  padding: 12px 14px;
+  overflow-y: auto;
+  backdrop-filter: blur(8px);
+}
+
+.rail-card {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 10px;
+}
+
+.rail-card-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.rail-beat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.beat-led {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #475569;
+  transition: transform 0.08s ease, background 0.08s ease, box-shadow 0.08s ease;
+  flex-shrink: 0;
+}
+
+.beat-led.pulse {
+  background: #00e5ff;
+  box-shadow: 0 0 12px #00e5ff;
+  transform: scale(1.25);
+}
+
+.rail-big-val {
+  font-size: 16px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.rail-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.rail-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.rail-metric {
+  background: rgba(2, 6, 23, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 8px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+}
+
+.rail-lbl {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.rail-metric strong {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rail-coach-text {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #e2e8f0;
+  min-height: 34px;
 }
 
 .sidebar-header {
