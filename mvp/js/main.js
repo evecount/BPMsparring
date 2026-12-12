@@ -916,6 +916,39 @@ function mainLoop(nowMs) {
   });
 }
 
+// Read-only runtime inspection hook for Jelly / DevTools eyes (zero network, zero secrets)
+window.__BPMSPARRING__ = Object.freeze({
+  getSnapshot() {
+    const pads = calibration.getActivePads({
+      intensity: state.intensity,
+      seated: state.deskMode === 'desk',
+      oneArm: state.oneArm,
+      deskMode: state.deskMode,
+      aspect: mapper.aspect,
+    });
+    return {
+      buildStamp: BUILD_STAMP,
+      screen: state.screen,
+      trackerMode: tracker.mode,
+      delegate: tracker.activeDelegate,
+      hasLiveStream: tracker.hasLiveStream(),
+      hasCompletedInference: tracker.hasCompletedInference,
+      modelStatus: state.modelStatus,
+      layoutMode: effectiveSeated() ? 'desk' : 'standing',
+      aspect: mapper.aspect,
+      metrics: { ...tracker.metrics },
+      hitStats: { ...hitDetector.stats },
+      score: director.score,
+      hits: director.hits,
+      streak: director.streak,
+      activeCues: director.activeCues.length,
+      leftFist: tracker.latestFrame.leftWrist ? { ...tracker.latestFrame.leftWrist } : null,
+      rightFist: tracker.latestFrame.rightWrist ? { ...tracker.latestFrame.rightWrist } : null,
+      pads,
+    };
+  },
+});
+
 loadSavedSettings();
 applySavedSettingsToControls();
 syncUiVisibility();
