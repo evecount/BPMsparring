@@ -949,7 +949,28 @@ window.__BPMSPARRING__ = Object.freeze({
   },
 });
 
+function startLocalConduitBridge() {
+  const host = typeof location !== 'undefined' ? location.hostname : '';
+  if (host !== '127.0.0.1' && host !== 'localhost') return;
+
+  let inFlight = false;
+  setInterval(() => {
+    if (inFlight || typeof fetch !== 'function') return;
+    inFlight = true;
+    fetch('./conduit/state', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(window.__BPMSPARRING__.getSnapshot()),
+    })
+      .catch(() => {})
+      .finally(() => {
+        inFlight = false;
+      });
+  }, 250);
+}
+
 loadSavedSettings();
 applySavedSettingsToControls();
 syncUiVisibility();
+startLocalConduitBridge();
 requestAnimationFrame(mainLoop);
