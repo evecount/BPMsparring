@@ -755,6 +755,9 @@ export class GameRenderer {
       lines.push(
         `HITS: ${hitStats.sweptHits} swept (${hitStats.tunnelCatches} tunnel, ${hitStats.rejectedWaveCat || 0} wave-blocked)`
       );
+      lines.push(
+        `STRIKE DIAG: ${hitStats.lastRejectReason || 'NONE'} | dist=${hitStats.nearestPadDist ?? '-'}`
+      );
     }
 
     ctx.save();

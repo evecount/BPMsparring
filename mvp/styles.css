@@ -67,6 +67,44 @@ body {
   cursor: crosshair;
 }
 
+/* Slim top round progress bar */
+.round-progress-wrap {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 5px;
+  z-index: 27;
+  background: rgba(15, 23, 42, 0.72);
+  pointer-events: none;
+}
+
+.round-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--left), var(--accent));
+  box-shadow: 0 0 10px rgba(0, 229, 255, 0.55);
+  transition: width 0.2s linear;
+}
+
+.btn-reset-top {
+  border-color: rgba(255, 87, 34, 0.65);
+  color: #fed7aa;
+}
+
+.btn-reset-top:hover {
+  background: rgba(255, 87, 34, 0.24);
+  border-color: #ff5722;
+  color: #ffffff;
+}
+
+.cta-secondary {
+  width: 100%;
+  padding: 11px 18px;
+  font-size: 14px;
+  border-radius: 10px;
+}
+
 /* Top HUD bar (fades quietly during active play) */
 .top-bar {
   position: fixed;

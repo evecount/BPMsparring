@@ -1,4 +1,4 @@
-export const BUILD_STAMP = 'MVP v0.5 • 2026-12-12';
+export const BUILD_STAMP = 'MVP v0.5.1 • 2026-12-12';
 
 export const MEDIAPIPE_VERSION = '0.10.14';
 export const MEDIAPIPE_BUNDLE_URL =
@@ -11,14 +11,15 @@ export const HAND_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
 export const ROUND_DURATION_SEC = 180;
+export const ROUND_DURATIONS = [90, 180, 300, 600];
 
 export const TIMING = {
   REACTION_OFFSET_MS: 300,
   LATENCY_OFFSET_MS: 300,
-  PERFECT_MS: 80,
-  GOOD_MS: 200,
-  EARLY_OPEN_MS: 380,
-  LATE_GRACE_MS: 420,
+  PERFECT_MS: 100,
+  GOOD_MS: 240,
+  EARLY_OPEN_MS: 400,
+  LATE_GRACE_MS: 480,
 };
 
 export const SCORING = {
@@ -60,10 +61,10 @@ export const PLAY_MODES = {
   sparring: {
     id: 'sparring',
     label: 'Sparring',
-    minSpeedSw: 0.90,
-    minApproachSw: 0.62,
+    minSpeedSw: 0.55,
+    minApproachSw: 0.25,
     requireGuardRetract: true,
-    handCooldownMs: 220,
+    handCooldownMs: 200,
     padIdleAlpha: 0.22,
   },
   flow: {

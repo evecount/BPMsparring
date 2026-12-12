@@ -74,6 +74,10 @@ export class RoundDirector {
       typeof options.reactionOffsetMs === 'number'
         ? options.reactionOffsetMs
         : this.reactionOffsetMs;
+    this.durationSec =
+      typeof options.durationSec === 'number' && options.durationSec > 0
+        ? options.durationSec
+        : this.durationSec;
 
     this.active = false;
     this.paused = false;
@@ -107,8 +111,9 @@ export class RoundDirector {
     oneArm = 'off',
     patternMode = 'random',
     reactionOffsetMs = TIMING.REACTION_OFFSET_MS,
+    durationSec = ROUND_DURATION_SEC,
   } = {}) {
-    this.reset({ intensity, seated, oneArm, patternMode, reactionOffsetMs });
+    this.reset({ intensity, seated, oneArm, patternMode, reactionOffsetMs, durationSec });
     this.active = true;
     this.lastFrameMs = performance.now();
   }

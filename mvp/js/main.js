@@ -6,7 +6,15 @@ import {
   sampleRandomPadPosition,
 } from './calibration.js';
 import { RoundDirector } from './choreography.js';
-import { BUILD_STAMP, INTENSITIES, PATTERN_MODES, PLAY_MODES, TIMING } from './config.js';
+import {
+  BUILD_STAMP,
+  INTENSITIES,
+  PATTERN_MODES,
+  PLAY_MODES,
+  ROUND_DURATIONS,
+  ROUND_DURATION_SEC,
+  TIMING,
+} from './config.js';
 import { ViewportMapper } from './coords.js';
 import { HitDetector } from './hit-detection.js';
 import { MusicSyncEngine } from './music-sync.js';
@@ -25,10 +33,13 @@ const SCRIM_ALPHA = {
 const el = {
   video: document.getElementById('webcam-video'),
   canvas: document.getElementById('game-canvas'),
+  roundProgressWrap: document.getElementById('round-progress-wrap'),
+  roundProgressFill: document.getElementById('round-progress-fill'),
   topBar: document.getElementById('top-bar'),
   hudStatus: document.getElementById('hud-status'),
   hudStatusText: document.getElementById('hud-status-text'),
   hudTimer: document.getElementById('hud-timer'),
+  btnResetSession: document.getElementById('btn-reset-session'),
   btnOptionsToggle: document.getElementById('btn-options-toggle'),
   btnRailToggle: document.getElementById('btn-rail-toggle'),
   btnPause: document.getElementById('btn-pause'),
@@ -57,6 +68,7 @@ const el = {
   musicFileInput: document.getElementById('music-file-input'),
   btnTapBeat: document.getElementById('btn-tap-beat'),
   musicStatusLine: document.getElementById('music-status-line'),
+  durationPills: document.getElementById('duration-pills'),
   intensityPills: document.getElementById('intensity-pills'),
   hudBpm: document.getElementById('hud-bpm'),
   btnBpmDown: document.getElementById('btn-bpm-down'),
@@ -128,6 +140,7 @@ const el = {
   debugError: document.getElementById('debug-error'),
 
   landingScreen: document.getElementById('landing-screen'),
+  btnQuickGo: document.getElementById('btn-quick-go'),
   btnAllowCamera: document.getElementById('btn-allow-camera'),
   landingError: document.getElementById('landing-error'),
   buildStampText: document.getElementById('build-stamp-text'),
@@ -166,6 +179,7 @@ const state = {
   showBoxingLabels: false,
   preferredMusicSource: 'builtin',
   settingsLocked: false,
+  roundDurationSec: ROUND_DURATION_SEC,
   intensity: 'normal',
   deskMode: 'auto', // 'auto' | 'desk' | 'standing'
   oneArm: 'off',
@@ -205,6 +219,9 @@ function loadSavedSettings() {
     if (['builtin', 'mic', 'tab', 'file'].includes(s.preferredMusicSource)) {
       state.preferredMusicSource = s.preferredMusicSource;
     }
+    if (typeof s.roundDurationSec === 'number' && ROUND_DURATIONS.includes(s.roundDurationSec)) {
+      state.roundDurationSec = s.roundDurationSec;
+    }
     if (s.intensity && INTENSITIES[s.intensity]) state.intensity = s.intensity;
     if (['auto', 'desk', 'standing'].includes(s.deskMode)) state.deskMode = s.deskMode;
     if (['off', 'left', 'right'].includes(s.oneArm)) state.oneArm = s.oneArm;
@@ -230,6 +247,7 @@ function saveSettings() {
         invisiblePads: state.invisiblePads,
         showBoxingLabels: state.showBoxingLabels,
         preferredMusicSource: state.preferredMusicSource,
+        roundDurationSec: state.roundDurationSec,
         intensity: state.intensity,
         deskMode: state.deskMode,
         oneArm: state.oneArm,
@@ -246,6 +264,12 @@ function saveSettings() {
 }
 
 function applySavedSettingsToControls() {
+  for (const b of el.durationPills.querySelectorAll('button[data-duration]')) {
+    b.classList.toggle('active', Number(b.dataset.duration) === state.roundDurationSec);
+  }
+  const durStr = formatTime(state.roundDurationSec);
+  el.btnLockStart.textContent = `Lock Settings & Start Round (${durStr})`;
+  el.btnQuickStart.textContent = `Lock Settings & Start Round (${durStr})`;
   for (const b of el.intensityPills.querySelectorAll('button')) {
     b.classList.toggle('active', b.dataset.intensity === state.intensity);
   }
@@ -345,6 +369,7 @@ function syncUiVisibility() {
   el.btnRestartRound.classList.toggle('hidden', state.screen !== 'playing');
 
   el.hudTimer.classList.toggle('hidden', state.screen !== 'playing');
+  el.roundProgressWrap.classList.toggle('hidden', state.screen !== 'playing');
   el.btnPause.classList.toggle('hidden', state.screen !== 'playing');
 
   const isPaused = state.screen === 'playing' && director.paused;
@@ -511,11 +536,14 @@ function beginRound() {
     oneArm: state.oneArm,
     patternMode: state.patternMode,
     reactionOffsetMs: state.reactionOffsetMs,
+    durationSec: state.roundDurationSec,
   });
+  el.roundProgressFill.style.width = '0%';
   logSessionEvent('round_start', {
     playMode: state.playMode,
     patternMode: state.patternMode,
     reactionOffsetMs: state.reactionOffsetMs,
+    roundDurationSec: state.roundDurationSec,
     intensity: state.intensity,
     musicSource: musicSync.source,
     driftPads: state.driftPads,
@@ -595,6 +623,32 @@ function enterReadyStage() {
   syncUiVisibility();
 }
 
+function resetSessionInstant() {
+  audio.stopBeats();
+  director.reset({
+    intensity: state.intensity,
+    seated: effectiveSeated(),
+    oneArm: state.oneArm,
+    patternMode: state.patternMode,
+    reactionOffsetMs: state.reactionOffsetMs,
+    durationSec: state.roundDurationSec,
+  });
+  hitDetector.reset();
+  particles.clearAll();
+  calibration.resetLiveCenter();
+  state.trackingLostSinceMs = null;
+  state.autoPausedForTracking = false;
+  state.settingsLocked = false;
+  el.roundProgressFill.style.width = '0%';
+  el.hudTimer.textContent = formatTime(state.roundDurationSec);
+  state.coachMessage = 'Session reset! Warm up or click Lock Settings & Start Round.';
+  el.topBar.classList.remove('faded');
+  if (state.screen !== 'landing') {
+    state.screen = 'ready';
+  }
+  syncUiVisibility();
+}
+
 function finishRound() {
   audio.stopBeats();
   director.active = false;
@@ -626,26 +680,50 @@ function goHome() {
   syncUiVisibility();
 }
 
-// First window: ONE button -> Allow Facing Camera to Start Game
-el.btnAllowCamera.addEventListener('click', async () => {
+async function launchWithCamera({ quickStart = false } = {}) {
   clearAllErrors();
   audio.init();
   particles.initSprites();
+  const prevGoText = el.btnQuickGo.textContent;
+  const prevAllowText = el.btnAllowCamera.textContent;
   try {
+    el.btnQuickGo.disabled = true;
     el.btnAllowCamera.disabled = true;
-    el.btnAllowCamera.textContent = 'Starting Camera…';
-    // Start live webcam stream first so the player sees themselves immediately
+    if (quickStart) el.btnQuickGo.textContent = 'Starting Quick Round…';
+    else el.btnAllowCamera.textContent = 'Starting Camera…';
+
     await tracker.startCamera(el.video, tracker.requestedResolution);
     hitDetector.reset();
-    state.screen = 'ready';
-    state.settingsLocked = false;
-    state.optionsOpen = window.innerWidth >= 1180;
-    state.railOpen = window.innerWidth >= 1180;
-    state.debug.enabled = false;
-    setStatusBadge('loading', 'Loading Pose Lite…');
-    syncUiVisibility();
 
-    // Load Pose Lite in background without blocking the mirror
+    if (quickStart) {
+      musicSync.stop();
+      audio.setBpm(120);
+      audio.setSfxMuted(false);
+      state.playMode = 'flow';
+      state.patternMode = 'random';
+      state.invisiblePads = false;
+      state.roundDurationSec = 90;
+      state.intensity = 'normal';
+      state.optionsOpen = false;
+      state.railOpen = false;
+      state.debug.enabled = false;
+      applySavedSettingsToControls();
+      saveSettings();
+      setStatusBadge('loading', 'Loading Pose Lite…');
+      beginRound();
+      state.optionsOpen = false;
+      state.railOpen = false;
+      syncUiVisibility();
+    } else {
+      state.screen = 'ready';
+      state.settingsLocked = false;
+      state.optionsOpen = window.innerWidth >= 1180;
+      state.railOpen = window.innerWidth >= 1180;
+      state.debug.enabled = false;
+      setStatusBadge('loading', 'Loading Pose Lite…');
+      syncUiVisibility();
+    }
+
     tracker
       .setMode('pose')
       .then(() => {
@@ -661,10 +739,16 @@ el.btnAllowCamera.addEventListener('click', async () => {
   } catch (err) {
     showBanner(el.landingError, tracker.cameraError || err.message);
   } finally {
+    el.btnQuickGo.disabled = false;
     el.btnAllowCamera.disabled = false;
-    el.btnAllowCamera.textContent = 'Allow Facing Camera to Start Game';
+    el.btnQuickGo.textContent = prevGoText;
+    el.btnAllowCamera.textContent = prevAllowText;
   }
-});
+}
+
+el.btnQuickGo.addEventListener('click', () => launchWithCamera({ quickStart: true }));
+el.btnAllowCamera.addEventListener('click', () => launchWithCamera({ quickStart: false }));
+el.btnResetSession.addEventListener('click', resetSessionInstant);
 
 // Ready & Sidebar Lock/Start controls
 el.btnQuickStart.addEventListener('click', lockSettingsAndStart);
@@ -810,6 +894,21 @@ el.btnTapBeat.addEventListener('click', () => {
   const bpm = musicSync.tapBeat(performance.now());
   el.hudBpm.textContent = `${bpm} BPM`;
   updateMusicStatusLine();
+});
+
+el.durationPills.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-duration]');
+  if (!btn) return;
+  const sec = Number(btn.dataset.duration);
+  if (!ROUND_DURATIONS.includes(sec)) return;
+  state.roundDurationSec = sec;
+  for (const b of el.durationPills.querySelectorAll('button[data-duration]')) {
+    b.classList.toggle('active', b === btn);
+  }
+  const durStr = formatTime(state.roundDurationSec);
+  el.btnLockStart.textContent = `Lock Settings & Start Round (${durStr})`;
+  el.btnQuickStart.textContent = `Lock Settings & Start Round (${durStr})`;
+  saveSettings();
 });
 
 el.intensityPills.addEventListener('click', (e) => {
@@ -1020,6 +1119,8 @@ window.addEventListener('keydown', (e) => {
   } else if (e.key === 'o' || e.key === 'O') {
     state.optionsOpen = !state.optionsOpen;
     syncUiVisibility();
+  } else if (e.key === 'r' || e.key === 'R') {
+    resetSessionInstant();
   }
 });
 
@@ -1172,8 +1273,18 @@ function updateLiveRailUi(nowMs) {
   el.railDartCount.textContent = String(hitDetector.stats.dartHits || 0);
   el.railSweepCount.textContent = String(hitDetector.stats.rejectedSweeps || 0);
 
-  if (hitDetector.stats.lastTrailClass === 'sweep' && state.playMode === 'sparring') {
-    el.railCoachText.textContent = 'Sweep blocked — snap straight out & pull back to guard!';
+  const rej = hitDetector.stats.lastRejectReason;
+  if (rej && rej !== 'NONE' && state.playMode === 'sparring') {
+    el.railCoachText.textContent =
+      rej === 'SWEEP_TRAIL'
+        ? 'Blocked (sweep trail) — punch straight out toward pad!'
+        : rej === 'TOO_SLOW'
+          ? 'Blocked (too slow) — snap faster!'
+          : rej === 'NEEDS_RETRACT'
+            ? 'Blocked (needs retract) — pull hand back to guard!'
+            : rej === 'LOW_APPROACH'
+              ? 'Blocked (low approach) — punch directly at pad!'
+              : state.coachMessage;
   } else {
     el.railCoachText.textContent = state.coachMessage;
   }
@@ -1305,6 +1416,11 @@ function mainLoop(nowMs) {
       logSessionEvent('miss', { cueId: mc.id, padId: mc.padId });
     }
     el.hudTimer.textContent = formatTime(director.durationSec - director.elapsedSec);
+    const pct =
+      director.durationSec > 0
+        ? Math.min(100, Math.max(0, (director.elapsedSec / director.durationSec) * 100))
+        : 0;
+    el.roundProgressFill.style.width = `${pct.toFixed(1)}%`;
 
     if (!director.paused) {
       const hits = hitDetector.detectHits({
@@ -1419,8 +1535,11 @@ window.__BPMSPARRING__ = Object.freeze({
       reactionOffsetMs: state.reactionOffsetMs,
       showBoxingLabels: state.showBoxingLabels,
       settingsLocked: state.settingsLocked,
+      roundDurationSec: state.roundDurationSec,
       driftPads: state.driftPads,
       invisiblePads: state.invisiblePads,
+      lastRejectReason: hitDetector.stats.lastRejectReason,
+      nearestPadDist: hitDetector.stats.nearestPadDist,
       accuracyPct,
       musicSource: musicSync.source,
       musicLock: musicSync.getLockStatus(),

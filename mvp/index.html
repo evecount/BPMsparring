@@ -16,6 +16,11 @@
       <canvas id="game-canvas"></canvas>
     </div>
 
+    <!-- Slim Top Round Progress Bar (visible during active play) -->
+    <div id="round-progress-wrap" class="round-progress-wrap hidden" aria-hidden="true">
+      <div id="round-progress-fill" class="round-progress-fill"></div>
+    </div>
+
     <!-- Minimal Top HUD Bar (fades quietly during active play) -->
     <header id="top-bar" class="top-bar hidden">
       <div class="hud-group">
@@ -29,6 +34,7 @@
 
       <div class="hud-group">
         <button id="btn-pause" class="mini hidden" type="button">Pause</button>
+        <button id="btn-reset-session" class="mini btn-reset-top" type="button" title="Instant Reset Round (R)">↺ Reset (R)</button>
         <button id="btn-rail-toggle" class="mini" type="button">Live Rail</button>
         <button id="btn-options-toggle" class="mini" type="button">⚙ Settings</button>
       </div>
@@ -115,6 +121,14 @@
             <strong id="hud-reaction-offset" style="font-size: 12px;">300 ms</strong>
           </div>
           <input id="opt-reaction-offset" type="range" min="0" max="500" step="25" value="300" />
+        </div>
+
+        <div class="section-label">Round Length</div>
+        <div class="hud-group" id="duration-pills" style="gap: 6px; margin-bottom: 4px;">
+          <button type="button" class="mini" data-duration="90" style="flex: 1;">90s</button>
+          <button type="button" class="mini active" data-duration="180" style="flex: 1;">3:00</button>
+          <button type="button" class="mini" data-duration="300" style="flex: 1;">5:00</button>
+          <button type="button" class="mini" data-duration="600" style="flex: 1;">10:00</button>
         </div>
 
         <div class="section-label">Intensity</div>
@@ -322,8 +336,11 @@
         </p>
 
         <div class="cta-col">
-          <button id="btn-allow-camera" class="primary cta-hero" type="button">
-            Allow Facing Camera to Start Game
+          <button id="btn-quick-go" class="primary cta-hero" type="button">
+            Just Go! (Quick Start — 90s)
+          </button>
+          <button id="btn-allow-camera" class="cta-secondary" type="button">
+            Customize &amp; Setup (Full Controls)
           </button>
           <p class="privacy-line">
             Nothing is recorded or uploaded. It all runs on your device.
