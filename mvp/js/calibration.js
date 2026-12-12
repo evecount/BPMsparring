@@ -25,23 +25,24 @@ export function buildPadLayout(profile, options = {}) {
   const desk = isDeskLayout(profile, options);
 
   const cx = clamp(profile.shoulderCenter?.x ?? 0.5, 0.28, 0.72);
-  const cy = clamp(profile.shoulderCenter?.y ?? (desk ? 0.54 : 0.44), 0.25, 0.66);
+  const cy = clamp(profile.shoulderCenter?.y ?? (desk ? 0.50 : 0.44), 0.25, 0.62);
   const sw = clamp(profile.shoulderWidth ?? (desk ? 0.34 : 0.22), 0.11, 0.45);
+  const effectiveScale = Math.max(sw, (profile.faceWidth || sw * 0.45) * 2.1);
 
   let rawCoords;
   let radius;
 
   if (desk) {
-    // Desk / close-range layout: push pads cleanly out to left & right frame edges
-    // so the player's face and torso center remain completely unobstructed.
-    const leftEdgeInner = clamp(cx - Math.max(0.29, sw * 0.88), 0.14, 0.24);
-    const leftEdgeOuter = clamp(cx - Math.max(0.36, sw * 1.04), 0.11, 0.18);
-    const rightEdgeInner = clamp(cx + Math.max(0.29, sw * 0.88), 0.76, 0.86);
-    const rightEdgeOuter = clamp(cx + Math.max(0.36, sw * 1.04), 0.82, 0.89);
+    // Desk / close-range layout: spread pads cleanly to frame edges while keeping
+    // top/bottom margins comfortably inside viewport.
+    const leftEdgeInner = clamp(cx - Math.max(0.28, effectiveScale * 0.82), 0.14, 0.24);
+    const leftEdgeOuter = clamp(cx - Math.max(0.35, effectiveScale * 0.96), 0.11, 0.18);
+    const rightEdgeInner = clamp(cx + Math.max(0.28, effectiveScale * 0.82), 0.76, 0.86);
+    const rightEdgeOuter = clamp(cx + Math.max(0.35, effectiveScale * 0.96), 0.82, 0.89);
 
-    const yHigh = 0.22;
+    const yHigh = 0.23;
     const yMid = 0.49;
-    const yLow = 0.75;
+    const yLow = 0.74;
 
     rawCoords = {
       1: { x: leftEdgeInner, y: yHigh },
@@ -51,24 +52,24 @@ export function buildPadLayout(profile, options = {}) {
       5: { x: leftEdgeInner, y: yLow },
       6: { x: rightEdgeInner, y: yLow },
     };
-    radius = clamp(0.068 * intensity.padRadiusScale, 0.048, 0.078);
+    radius = clamp(0.064 * intensity.padRadiusScale, 0.046, 0.074);
   } else {
-    // Standing 2m layout: reach-scaled + strict face keep-out zone
+    // Standing 2m layout: reach-scaled (informed by faceWidth) + strict face keep-out zone
     const envScale = intensity.envelopeScale;
-    const reachLeft = clamp((profile.reach?.left ?? sw * 1.35) * envScale, sw * 0.82, 0.42);
-    const reachRight = clamp((profile.reach?.right ?? sw * 1.35) * envScale, sw * 0.82, 0.42);
-    const reachUp = clamp((profile.reach?.up ?? sw * 0.9) * envScale, sw * 0.55, 0.32);
-    const reachDown = clamp((profile.reach?.down ?? sw * 0.8) * envScale, sw * 0.48, 0.30);
+    const reachLeft = clamp((profile.reach?.left ?? effectiveScale * 1.32) * envScale, effectiveScale * 0.80, 0.42);
+    const reachRight = clamp((profile.reach?.right ?? effectiveScale * 1.32) * envScale, effectiveScale * 0.80, 0.42);
+    const reachUp = clamp((profile.reach?.up ?? effectiveScale * 0.85) * envScale, effectiveScale * 0.52, 0.30);
+    const reachDown = clamp((profile.reach?.down ?? effectiveScale * 0.76) * envScale, effectiveScale * 0.45, 0.28);
 
-    const faceKeepOut = Math.max(sw * 0.68, 0.17);
-    const sideInnerL = Math.max(faceKeepOut, reachLeft * 0.62);
+    const faceKeepOut = Math.max(effectiveScale * 0.68, 0.18);
+    const sideInnerL = Math.max(faceKeepOut, reachLeft * 0.64);
     const sideOuterL = Math.max(faceKeepOut + 0.08, reachLeft * 0.98);
-    const sideInnerR = Math.max(faceKeepOut, reachRight * 0.62);
+    const sideInnerR = Math.max(faceKeepOut, reachRight * 0.64);
     const sideOuterR = Math.max(faceKeepOut + 0.08, reachRight * 0.98);
 
-    const yHigh = clamp(cy - reachUp * 0.88, 0.16, 0.42);
-    const yMid = clamp(cy + 0.02, 0.30, 0.58);
-    const yLow = clamp(cy + reachDown * 0.92, yMid + 0.16, 0.80);
+    const yHigh = clamp(cy - reachUp * 0.84, 0.21, 0.40);
+    const yMid = clamp(cy + 0.02, 0.32, 0.56);
+    const yLow = clamp(cy + reachDown * 0.86, yMid + 0.15, 0.75);
 
     rawCoords = {
       1: { x: cx - sideInnerL, y: yHigh },
@@ -78,20 +79,21 @@ export function buildPadLayout(profile, options = {}) {
       5: { x: cx - sideInnerL * 0.96, y: yLow },
       6: { x: cx + sideInnerR * 0.96, y: yLow },
     };
-    radius = clamp(sw * 0.255 * intensity.padRadiusScale, 0.045, 0.082);
+    radius = clamp(effectiveScale * 0.245 * intensity.padRadiusScale, 0.044, 0.076);
   }
 
-  // Clamp coordinates within screen-safe margins first, then enforce aspect-correct non-overlap
+  // Clamp coordinates within strict viewport-safe margins first, then enforce aspect-correct non-overlap
   const ids = [1, 2, 3, 4, 5, 6];
   const prelim = {};
   for (const id of ids) {
     const p = rawCoords[id];
-    const xPad = radius + 0.025;
-    const yPadTop = radius * aspect + 0.065;
-    const yPadBot = radius * aspect + 0.055;
+    const xMin = radius + 0.035;
+    const xMax = 1 - radius - 0.035;
+    const yMin = radius * aspect + 0.105;
+    const yMax = 1 - radius * aspect - 0.105;
     prelim[id] = {
-      x: clamp(p.x, xPad, 1 - xPad),
-      y: clamp(p.y, yPadTop, 1 - yPadBot),
+      x: clamp(p.x, xMin, xMax),
+      y: clamp(p.y, Math.min(0.45, yMin), Math.max(0.55, yMax)),
     };
   }
 
@@ -120,17 +122,50 @@ export function buildPadLayout(profile, options = {}) {
       (oneArm === 'right' && meta.side !== 'right');
     const assignedHand = oneArm === 'off' ? meta.hand : oneArm;
 
+    const xMin = radius + 0.035;
+    const xMax = 1 - radius - 0.035;
+    const yMin = radius * aspect + 0.10;
+    const yMax = 1 - radius * aspect - 0.10;
+
     pads[id] = {
       ...meta,
       expectedHand: assignedHand,
       disabled,
-      x: clamp(p.x, radius + 0.025, 1 - radius - 0.025),
-      y: clamp(p.y, radius * aspect + 0.06, 1 - radius * aspect - 0.05),
+      x: clamp(p.x, xMin, xMax),
+      y: clamp(p.y, Math.min(0.45, yMin), Math.max(0.55, yMax)),
       r: radius,
     };
   }
 
   return pads;
+}
+
+/**
+ * Gently drift pads along smooth phase-offset Lissajous paths while keeping
+ * every pad strictly inside safe viewport margins and clear of the center face zone.
+ */
+export function applyPadDrift(pads, nowMs, enabled, aspect = 16 / 9) {
+  if (!enabled || !pads) return pads;
+  const t = nowMs / 1000;
+  const drifted = {};
+  for (const idStr of Object.keys(pads)) {
+    const pad = pads[idStr];
+    const id = pad.id;
+    const dx = 0.032 * Math.sin(t * 0.55 + id * 1.3);
+    const dy = 0.038 * Math.cos(t * 0.48 + id * 1.9);
+
+    const xMin = pad.r + 0.035;
+    const xMax = 1 - pad.r - 0.035;
+    const yMin = pad.r * aspect + 0.09;
+    const yMax = 1 - pad.r * aspect - 0.09;
+
+    drifted[idStr] = {
+      ...pad,
+      x: clamp(pad.x + dx, xMin, xMax),
+      y: clamp(pad.y + dy, Math.min(0.45, yMin), Math.max(0.55, yMax)),
+    };
+  }
+  return drifted;
 }
 
 export function computeDefaultProfile(seated = false, oneArm = 'off') {
@@ -180,6 +215,7 @@ export class CalibrationManager {
 
     this.liveCenter = { ...this.profile.shoulderCenter };
     this.liveShoulderWidth = this.profile.shoulderWidth;
+    this.liveFaceWidth = this.profile.faceWidth || this.profile.shoulderWidth * 0.45;
   }
 
   loadSavedProfile() {
@@ -516,6 +552,7 @@ export class CalibrationManager {
       ...this.profile,
       shoulderCenter: this.liveCenter,
       shoulderWidth: this.liveShoulderWidth,
+      faceWidth: this.liveFaceWidth,
     };
     return buildPadLayout(prof, {
       intensity: options.intensity ?? this.intensity,
@@ -531,15 +568,18 @@ export class CalibrationManager {
     const dx = pose.shoulderCenter.x - this.liveCenter.x;
     const dy = pose.shoulderCenter.y - this.liveCenter.y;
     const dSw = pose.shoulderWidth - this.liveShoulderWidth;
+    const dFw = (pose.faceWidth || pose.shoulderWidth * 0.45) - this.liveFaceWidth;
     const alpha = 0.015;
     this.liveCenter.x = clamp(this.liveCenter.x + dx * alpha, 0.28, 0.72);
-    this.liveCenter.y = clamp(this.liveCenter.y + dy * alpha, 0.25, 0.66);
+    this.liveCenter.y = clamp(this.liveCenter.y + dy * alpha, 0.25, 0.62);
     this.liveShoulderWidth = clamp(this.liveShoulderWidth + dSw * alpha, 0.11, 0.44);
+    this.liveFaceWidth = clamp(this.liveFaceWidth + dFw * alpha, 0.05, 0.26);
     return true;
   }
 
   resetLiveCenter() {
     this.liveCenter = { ...this.profile.shoulderCenter };
     this.liveShoulderWidth = this.profile.shoulderWidth;
+    this.liveFaceWidth = this.profile.faceWidth || this.profile.shoulderWidth * 0.45;
   }
 }

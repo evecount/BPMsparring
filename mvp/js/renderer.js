@@ -78,12 +78,14 @@ export class GameRenderer {
     directorState = null,
     calibrationUi = null,
     readyPrompt = '',
+    trainingHint = '',
     shoulderCenter = { x: 0.5, y: 0.45 },
     shoulderWidth = 0.22,
     calmMode = false,
     autoDegrade = false,
     videoScrimAlpha = 0.28,
     padIdleAlpha = 0.36,
+    invisiblePads = false,
     debug = null,
     hitStats = null,
     nowMs = performance.now(),
@@ -92,8 +94,8 @@ export class GameRenderer {
     this.lastRenderMs = nowMs;
 
     const { cssW, cssH } = this.resize(autoDegrade);
-    const videoW = video && video.videoWidth ? video.videoWidth : 1280;
-    const videoH = video && video.videoHeight ? video.videoHeight : 720;
+    const videoW = video && video.videoWidth ? video.videoWidth : 640;
+    const videoH = video && video.videoHeight ? video.videoHeight : 480;
     const vRect = this.mapper.update(cssW, cssH, videoW, videoH);
     const ctx = this.ctx;
 
@@ -160,14 +162,14 @@ export class GameRenderer {
         calibrationUi.step === 'IDLE' ||
         calibrationUi.step === 'DONE')
     ) {
-      this._renderBasePads(ctx, displayPads, calibrationUi, padIdleAlpha, nowMs);
+      this._renderBasePads(ctx, displayPads, calibrationUi, padIdleAlpha, invisiblePads, nowMs);
     }
 
     // 4. Center counter / streak OR Ready prompt
     if (directorState && directorState.active) {
       this._renderCenterHud(ctx, shoulderCenter, directorState, nowMs);
     } else if (readyPrompt) {
-      this._renderReadyCenterPrompt(ctx, vRect, readyPrompt);
+      this._renderReadyCenterPrompt(ctx, vRect, readyPrompt, trainingHint);
     }
 
     // 5. Active cues + shrinking telegraph rings (always on top of particles)
@@ -238,7 +240,7 @@ export class GameRenderer {
     }
   }
 
-  _renderBasePads(ctx, pads, calibrationUi, padIdleAlpha, nowMs) {
+  _renderBasePads(ctx, pads, calibrationUi, padIdleAlpha, invisiblePads, nowMs) {
     const confirmPadId =
       calibrationUi && calibrationUi.step === 'CONFIRM'
         ? calibrationUi.activeConfirmPadId
@@ -254,6 +256,7 @@ export class GameRenderer {
 
       ctx.save();
       if (pad.disabled) ctx.globalAlpha = 0.22;
+      else if (invisiblePads && !isConfirmTarget && !isPop) ctx.globalAlpha = 0.06;
 
       ctx.beginPath();
       ctx.arc(center.x, center.y, drawR, 0, Math.PI * 2);
@@ -283,7 +286,7 @@ export class GameRenderer {
     }
   }
 
-  _renderReadyCenterPrompt(ctx, vRect, text) {
+  _renderReadyCenterPrompt(ctx, vRect, text, trainingHint = '') {
     const cx = vRect.x + vRect.w * 0.5;
     const cy = vRect.y + vRect.h * 0.14;
     ctx.save();
@@ -303,42 +306,56 @@ export class GameRenderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, cx, cy + 1);
+
+    if (trainingHint) {
+      ctx.font = '600 12.5px Inter, system-ui, sans-serif';
+      const hw = ctx.measureText(trainingHint).width + 26;
+      const hy = cy + 32;
+      ctx.fillStyle = 'rgba(7, 11, 20, 0.65)';
+      ctx.beginPath();
+      ctx.roundRect(cx - hw * 0.5, hy - 13, hw, 26, 999);
+      ctx.fill();
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText(trainingHint, cx, hy + 1);
+    }
     ctx.restore();
   }
 
   _renderCenterHud(ctx, shoulderCenter, state, nowMs) {
     const c = this.mapper.normToCanvas(shoulderCenter.x, shoulderCenter.y);
     const popScale = nowMs < this.counterPopEndMs ? 1.12 : 1.0;
+    const total = state.hits + state.misses;
+    const accPct = total > 0 ? Math.round((state.hits / total) * 100) : 100;
 
     ctx.save();
     ctx.translate(c.x, c.y);
     ctx.scale(popScale, popScale);
 
-    ctx.fillStyle = 'rgba(7, 11, 20, 0.52)';
+    ctx.fillStyle = 'rgba(7, 11, 20, 0.54)';
     ctx.beginPath();
-    ctx.arc(0, 0, 56, 0, Math.PI * 2);
+    ctx.arc(0, 0, 62, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#ffffff';
     ctx.font = '900 36px Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(String(state.hits), 0, -6);
+    ctx.fillText(String(state.hits), 0, -10);
 
     ctx.fillStyle = '#94a3b8';
     ctx.font = '700 11px Inter, system-ui, sans-serif';
-    ctx.fillText(`SCORE ${state.score.toLocaleString()}`, 0, 22);
+    ctx.fillText(`SCORE ${state.score.toLocaleString()} • ${accPct}%`, 0, 18);
 
     if (state.streak >= 2) {
       ctx.fillStyle = state.streak >= 10 ? '#facc15' : '#fb923c';
       ctx.font = '800 14px Inter, system-ui, sans-serif';
-      ctx.fillText(`🔥 ${state.streak}x`, 0, -34);
+      ctx.fillText(`🔥 ${state.streak}x`, 0, -38);
     }
 
     if (state.phaseLabel) {
       ctx.fillStyle = state.phaseLabel === 'BREATHE' ? '#38bdf8' : '#facc15';
       ctx.font = '800 13px Inter, system-ui, sans-serif';
-      ctx.fillText(state.phaseLabel, 0, 40);
+      ctx.fillText(state.phaseLabel, 0, 38);
     }
     ctx.restore();
   }

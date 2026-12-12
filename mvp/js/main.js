@@ -1,5 +1,5 @@
 import { AudioEngine } from './audio.js';
-import { CalibrationManager, isDeskLayout } from './calibration.js';
+import { CalibrationManager, applyPadDrift, isDeskLayout } from './calibration.js';
 import { RoundDirector } from './choreography.js';
 import { BUILD_STAMP, INTENSITIES, PLAY_MODES } from './config.js';
 import { ViewportMapper } from './coords.js';
@@ -32,6 +32,8 @@ const el = {
   optModeSparring: document.getElementById('opt-mode-sparring'),
   optModeFlow: document.getElementById('opt-mode-flow'),
   playModeHint: document.getElementById('playmode-hint'),
+  optDrift: document.getElementById('opt-drift'),
+  optInvisible: document.getElementById('opt-invisible'),
   optMusicTab: document.getElementById('opt-music-tab'),
   optMusicMic: document.getElementById('opt-music-mic'),
   optMusicFile: document.getElementById('opt-music-file'),
@@ -56,6 +58,7 @@ const el = {
   optDimBalanced: document.getElementById('opt-dim-balanced'),
   optDimDark: document.getElementById('opt-dim-dark'),
   btnSidebarCalibrate: document.getElementById('btn-sidebar-calibrate'),
+  btnExportSession: document.getElementById('btn-export-session'),
   btnDebugToggle: document.getElementById('btn-debug-toggle'),
   btnStopCamera: document.getElementById('btn-stop-camera'),
 
@@ -101,6 +104,7 @@ const el = {
   endPerfects: document.getElementById('end-perfects'),
   endMinutes: document.getElementById('end-minutes'),
   endScore: document.getElementById('end-score'),
+  endAccuracy: document.getElementById('end-accuracy'),
   btnPlayAgain: document.getElementById('btn-play-again'),
   btnEndRecalibrate: document.getElementById('btn-end-recalibrate'),
   btnEndReady: document.getElementById('btn-end-ready'),
@@ -121,6 +125,8 @@ const director = new RoundDirector();
 const state = {
   screen: 'landing', // 'landing' | 'ready' | 'calibrating' | 'playing' | 'end'
   playMode: 'sparring', // 'sparring' | 'flow'
+  driftPads: true,
+  invisiblePads: false,
   intensity: 'normal',
   deskMode: 'auto', // 'auto' | 'desk' | 'standing'
   oneArm: 'off',
@@ -148,6 +154,8 @@ function loadSavedSettings() {
     if (!raw) return;
     const s = JSON.parse(raw);
     if (s.playMode && PLAY_MODES[s.playMode]) state.playMode = s.playMode;
+    if (typeof s.driftPads === 'boolean') state.driftPads = s.driftPads;
+    if (typeof s.invisiblePads === 'boolean') state.invisiblePads = s.invisiblePads;
     if (s.intensity && INTENSITIES[s.intensity]) state.intensity = s.intensity;
     if (['auto', 'desk', 'standing'].includes(s.deskMode)) state.deskMode = s.deskMode;
     if (['off', 'left', 'right'].includes(s.oneArm)) state.oneArm = s.oneArm;
@@ -167,6 +175,8 @@ function saveSettings() {
       SETTINGS_STORAGE_KEY,
       JSON.stringify({
         playMode: state.playMode,
+        driftPads: state.driftPads,
+        invisiblePads: state.invisiblePads,
         intensity: state.intensity,
         deskMode: state.deskMode,
         oneArm: state.oneArm,
@@ -188,6 +198,8 @@ function applySavedSettingsToControls() {
   }
   el.optModeSparring.classList.toggle('active', state.playMode === 'sparring');
   el.optModeFlow.classList.toggle('active', state.playMode === 'flow');
+  el.optDrift.checked = state.driftPads;
+  el.optInvisible.checked = state.invisiblePads;
   el.playModeHint.textContent =
     state.playMode === 'sparring'
       ? 'Sparring requires crisp punches (blocks wave-cat); Flow allows gentle elder-care waves.'
@@ -340,9 +352,27 @@ async function switchTrackerMode(targetMode) {
   }
 }
 
+const sessionLog = [];
+function logSessionEvent(type, data = {}) {
+  sessionLog.push({
+    tMs: Math.round(performance.now()),
+    iso: new Date().toISOString(),
+    type,
+    ...data,
+  });
+  if (sessionLog.length > 1500) sessionLog.shift();
+}
+
 function handleScheduledBeat(beatInfo) {
   const cue = director.onBeat(beatInfo);
   audio.setRestBar(director.isRestBar);
+  if (cue) {
+    logSessionEvent('cue_spawn', {
+      cueId: cue.id,
+      padId: cue.padId,
+      targetTimeMs: Math.round(cue.targetTimeMs),
+    });
+  }
   if (cue && !state.calmMode) {
     const pads = calibration.getActivePads({
       intensity: state.intensity,
@@ -365,6 +395,7 @@ function startBeatScheduler(bpm, resumeBeatIndex = 0) {
 }
 
 function beginRound() {
+  sessionLog.length = 0;
   particles.initSprites();
   particles.clearAll();
   hitDetector.reset();
@@ -378,6 +409,13 @@ function beginRound() {
     intensity: state.intensity,
     seated: effectiveSeated(),
     oneArm: state.oneArm,
+  });
+  logSessionEvent('round_start', {
+    playMode: state.playMode,
+    intensity: state.intensity,
+    musicSource: musicSync.source,
+    driftPads: state.driftPads,
+    invisiblePads: state.invisiblePads,
   });
 
   state.screen = 'playing';
@@ -419,11 +457,15 @@ function finishRound() {
   director.active = false;
   el.topBar.classList.remove('faded');
   const sum = director.getSummary();
+  const total = sum.hits + sum.misses;
+  const accPct = total > 0 ? Math.round((sum.hits / total) * 100) : 100;
   el.endHits.textContent = String(sum.hits);
   el.endStreak.textContent = String(sum.bestStreak);
   el.endPerfects.textContent = String(sum.perfectCount);
   el.endMinutes.textContent = sum.minutesMoved.toFixed(1);
   el.endScore.textContent = sum.score.toLocaleString();
+  el.endAccuracy.textContent = `${accPct}%`;
+  logSessionEvent('round_end', { ...sum, accuracyPct: accPct });
   state.screen = 'end';
   syncUiVisibility();
 }
@@ -498,6 +540,8 @@ function setPlayMode(mode) {
   state.playMode = PLAY_MODES[mode] ? mode : 'sparring';
   el.optModeSparring.classList.toggle('active', state.playMode === 'sparring');
   el.optModeFlow.classList.toggle('active', state.playMode === 'flow');
+  el.optDrift.checked = state.driftPads;
+  el.optInvisible.checked = state.invisiblePads;
   el.playModeHint.textContent =
     state.playMode === 'sparring'
       ? 'Sparring requires crisp punches (blocks wave-cat); Flow allows gentle elder-care waves.'
@@ -507,6 +551,14 @@ function setPlayMode(mode) {
 }
 el.optModeSparring.addEventListener('click', () => setPlayMode('sparring'));
 el.optModeFlow.addEventListener('click', () => setPlayMode('flow'));
+el.optDrift.addEventListener('change', () => {
+  state.driftPads = el.optDrift.checked;
+  saveSettings();
+});
+el.optInvisible.addEventListener('change', () => {
+  state.invisiblePads = el.optInvisible.checked;
+  saveSettings();
+});
 
 function updateMusicStatusLine() {
   if (musicSync.error) {
@@ -625,6 +677,20 @@ el.optDimBalanced.addEventListener('click', () => setVideoDim('balanced'));
 el.optDimDark.addEventListener('click', () => setVideoDim('dark'));
 
 el.btnSidebarCalibrate.addEventListener('click', startCalibrationWithCamera);
+el.btnExportSession.addEventListener('click', () => {
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    snapshot: window.__BPMSPARRING__.getSnapshot(),
+    events: sessionLog,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `bpmsparring-session-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
 el.btnDebugToggle.addEventListener('click', () => {
   state.debug.enabled = !state.debug.enabled;
   syncUiVisibility();
@@ -810,7 +876,16 @@ function handleHits(hits, pads, nowMs, isReadyPreview = false) {
 
     if (!isReadyPreview && state.screen === 'playing' && !state.freePunchMode) {
       const outcome = director.applyHit(hit);
-      const sub = hit.isPower ? 'POWER +20' : hit.offHand ? 'OFF-HAND' : '';
+      logSessionEvent('hit', {
+        padId: hit.padId,
+        hand: hit.hand,
+        grade: hit.grade,
+        deltaMs: Math.round(hit.deltaMs),
+        speedSw: Number(hit.speedSw.toFixed(2)),
+        sweptOnly: hit.sweptOnly,
+        points: outcome.points,
+      });
+      const sub = hit.isPower ? 'POWER +20' : '';
       renderer.triggerPopup(c.x, c.y - padPxR * 0.5, hit.grade, pad.color, sub, nowMs);
 
       if (!state.calmMode) {
@@ -903,13 +978,19 @@ function mainLoop(nowMs) {
     calibration.updateLiveFraming(frame.pose, true);
   }
 
-  const pads = calibration.getActivePads({
+  const basePads = calibration.getActivePads({
     intensity: state.intensity,
     seated: state.deskMode === 'desk',
     oneArm: state.oneArm,
     deskMode: state.deskMode,
     aspect,
   });
+  const pads = applyPadDrift(
+    basePads,
+    nowMs,
+    state.driftPads && state.screen === 'playing',
+    aspect
+  );
 
   // Continuously keep live music PLL warm on Ready stage too
   if (musicSync.source !== 'builtin' && (state.screen === 'ready' || (state.screen === 'playing' && !director.paused))) {
@@ -983,7 +1064,10 @@ function mainLoop(nowMs) {
       calibration.updateLiveFraming(frame.pose, true);
     }
 
-    const { justFinished } = director.tick(nowMs);
+    const { expiredCues, justFinished } = director.tick(nowMs);
+    for (const mc of expiredCues) {
+      logSessionEvent('miss', { cueId: mc.id, padId: mc.padId });
+    }
     el.hudTimer.textContent = formatTime(director.durationSec - director.elapsedSec);
 
     if (!director.paused) {
@@ -1037,12 +1121,19 @@ function mainLoop(nowMs) {
           ? 'TEST-PUNCH ANY PAD!'
           : 'PUNCH ANY PAD TO START!'
         : '',
+    trainingHint:
+      state.screen === 'ready'
+        ? state.playMode === 'sparring'
+          ? 'Snap out to hit → pull back to guard. Either hand scores!'
+          : 'Flow / Gentle: wave smoothly through any pad!'
+        : '',
     shoulderCenter: calibration.liveCenter,
     shoulderWidth: calibration.liveShoulderWidth,
     calmMode: state.calmMode,
     autoDegrade,
     videoScrimAlpha: SCRIM_ALPHA[state.videoDim] ?? SCRIM_ALPHA.balanced,
     padIdleAlpha: modeCfg.padIdleAlpha,
+    invisiblePads: state.invisiblePads && state.screen === 'playing',
     debug: state.debug.enabled
       ? {
           enabled: true,
@@ -1070,10 +1161,15 @@ window.__BPMSPARRING__ = Object.freeze({
       deskMode: state.deskMode,
       aspect: mapper.aspect,
     });
+    const total = director.hits + director.misses;
+    const accuracyPct = total > 0 ? Math.round((director.hits / total) * 100) : 100;
     return {
       buildStamp: BUILD_STAMP,
       screen: state.screen,
       playMode: state.playMode,
+      driftPads: state.driftPads,
+      invisiblePads: state.invisiblePads,
+      accuracyPct,
       musicSource: musicSync.source,
       detectedBpm: musicSync.source === 'builtin' ? audio.bpm : musicSync.getBpm(),
       musicSilenceWarning: musicSync.silenceWarning,

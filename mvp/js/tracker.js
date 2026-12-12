@@ -9,7 +9,7 @@ import { WristFilter } from './one-euro.js';
 export class VisionTracker {
   constructor() {
     this.mode = 'pose'; // 'pose' | 'hand' | 'mouse'
-    this.requestedResolution = { width: 1280, height: 720 };
+    this.requestedResolution = { width: 640, height: 480 };
     this.activeDelegate = 'GPU';
     this.visionFileset = null;
     this.poseLandmarker = null;
@@ -47,8 +47,8 @@ export class VisionTracker {
       inferenceMsAvg: 0,
       inferenceMsPeak: 0,
       autoDegrade: false,
-      videoWidth: 1280,
-      videoHeight: 720,
+      videoWidth: 640,
+      videoHeight: 480,
       cameraLabel: '',
       delegate: 'GPU',
       mode: 'pose',
@@ -444,6 +444,8 @@ export class VisionTracker {
     };
 
     const nose = mirror(0);
+    const leftEar = lms[7] ? mirror(7) : null;
+    const rightEar = lms[8] ? mirror(8) : null;
     const leftShoulder = mirror(11);
     const rightShoulder = mirror(12);
     const leftElbow = mirror(13);
@@ -511,6 +513,10 @@ export class VisionTracker {
       rightShoulder.x - leftShoulder.x,
       rightShoulder.y - leftShoulder.y
     );
+    const faceWidth =
+      leftEar && rightEar && leftEar.visibility >= 0.3 && rightEar.visibility >= 0.3
+        ? Math.hypot(rightEar.x - leftEar.x, rightEar.y - leftEar.y)
+        : shoulderWidth * 0.45;
 
     const hasShoulders =
       leftShoulder.visibility >= 0.45 &&
@@ -543,6 +549,7 @@ export class VisionTracker {
         rightHip,
         shoulderCenter,
         shoulderWidth,
+        faceWidth,
         hasShoulders,
       },
       rawHands: [],

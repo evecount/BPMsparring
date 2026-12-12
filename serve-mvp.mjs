@@ -7,6 +7,7 @@ import { BUILD_STAMP, INTENSITIES, PADS, PLAY_MODES, ROUND_DURATION_SEC, SCORING
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.join(__dirname, 'mvp');
 const NOTES_FILE = path.resolve(__dirname, '..', 'conduit_notes.md');
+const UNITY_DISPATCH_FILE = 'C:\\Users\\User\\Documents\\tuang_project\\UNITY_OS\\vault\\ide_dispatch.json';
 const PORT = Number(process.env.PORT || 8765);
 const HOST = '127.0.0.1';
 
@@ -160,10 +161,25 @@ const server = http.createServer(async (req, res) => {
           pushState: 'POST /conduit/state',
           notes: 'GET /conduit/notes.json',
           postNote: 'POST /conduit/note',
+          dispatches: 'GET /conduit/dispatches.json',
           logic: 'GET /conduit/logic.json',
         },
         modules: MODULES_SUMMARY,
       });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/conduit/dispatches.json') {
+      let dispatches = [];
+      try {
+        const raw = await fs.readFile(UNITY_DISPATCH_FILE, 'utf8');
+        const cleaned = raw.replace(/^\uFEFF/, '');
+        const parsed = JSON.parse(cleaned);
+        if (Array.isArray(parsed)) dispatches = parsed.slice(-10);
+      } catch {
+        dispatches = [];
+      }
+      sendJson(res, 200, { ok: true, count: dispatches.length, dispatches });
       return;
     }
 

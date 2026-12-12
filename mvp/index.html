@@ -49,6 +49,14 @@
         <div id="playmode-hint" style="font-size: 11px; color: var(--muted); line-height: 1.35;">
           Sparring requires crisp punches (blocks wave-cat); Flow allows gentle elder-care waves.
         </div>
+        <label class="toggle-chip">
+          <input id="opt-drift" type="checkbox" checked />
+          <span>Drifting Pads</span>
+        </label>
+        <label class="toggle-chip">
+          <input id="opt-invisible" type="checkbox" />
+          <span>Invisible Until Due (Reaction)</span>
+        </label>
       </div>
 
       <div class="section-label">Your Music</div>
@@ -123,6 +131,7 @@
       <div class="section-label">Session</div>
       <div class="sidebar-stack">
         <button id="btn-sidebar-calibrate" type="button">Calibrate Reach (15s)</button>
+        <button id="btn-export-session" type="button">Export Session JSON</button>
         <button id="btn-debug-toggle" type="button">Developer Debug (D)</button>
         <button id="btn-stop-camera" class="danger" type="button">Stop Camera</button>
       </div>
@@ -179,8 +188,8 @@
       </div>
       <div class="debug-row">
         <span style="color: var(--muted);">Camera:</span>
-        <button id="dbg-res-720" class="mini active" type="button">1280×720</button>
-        <button id="dbg-res-480" class="mini" type="button">640×480</button>
+        <button id="dbg-res-720" class="mini" type="button">1280×720</button>
+        <button id="dbg-res-480" class="mini active" type="button">640×480</button>
       </div>
       <div class="debug-row">
         <button id="dbg-toggle-grid" class="mini active" type="button">Grid + Hit Circle: On</button>
@@ -220,7 +229,7 @@
         </div>
 
         <div class="build-stamp">
-          <span id="build-stamp-text">MVP v0.3</span>
+          <span id="build-stamp-text">MVP v0.4</span>
           <span>Live Webcam • One-Click Play</span>
         </div>
       </div>
@@ -254,7 +263,8 @@
         </div>
 
         <div style="font-size: 13px; color: var(--muted); margin-bottom: 14px;">
-          Final Score: <strong id="end-score" style="color: #fff;">0</strong>
+          Final Score: <strong id="end-score" style="color: #fff;">0</strong> &nbsp;•&nbsp;
+          Accuracy: <strong id="end-accuracy" style="color: #fff;">100%</strong>
         </div>
 
         <div class="cta-row">
