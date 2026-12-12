@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BPMsparring — Musical Boxing Pad Toy (MVP)</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23070b14'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%2300e5ff' stroke-width='4'/%3E%3Ctext x='32' y='40' font-size='26' text-anchor='middle'%3E%F0%9F%A5%8A%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-root">
+    <video id="webcam-video" class="hidden-video" playsinline muted></video>
+
+    <!-- Active Arena -->
+    <div class="arena-wrap">
+      <canvas id="game-canvas"></canvas>
+    </div>
+
+    <!-- Top HUD Bar (shown in ready / calibrating / playing) -->
+    <header id="top-bar" class="top-bar hidden">
+      <div class="hud-group">
+        <span class="brand-chip">BPMsparring</span>
+        <span id="hud-status" class="status-badge">
+          <span class="status-dot"></span>
+          <span id="hud-status-text">Ready</span>
+        </span>
+        <span id="hud-timer" class="timer-pill hidden">3:00</span>
+      </div>
+
+      <div class="hud-group">
+        <button id="btn-options-toggle" class="mini" type="button">Options (O)</button>
+        <button id="btn-pause" class="mini hidden" type="button">Pause</button>
+        <button id="btn-debug-toggle" class="mini" type="button">Debug (D)</button>
+        <button id="btn-stop-camera" class="mini danger" type="button">Stop Camera</button>
+      </div>
+    </header>
+
+    <!-- Left Options Sidebar -->
+    <aside id="options-sidebar" class="sidebar-left hidden" aria-label="Game Options">
+      <div class="sidebar-header">
+        <h3>Options</h3>
+        <button id="btn-options-close" class="mini" type="button" title="Collapse Options">Hide</button>
+      </div>
+
+      <div class="section-label">Intensity</div>
+      <div class="pill-col" id="intensity-pills">
+        <button type="button" data-intensity="chill">Chill (108 BPM)</button>
+        <button type="button" data-intensity="normal" class="active">Normal (120 BPM)</button>
+        <button type="button" data-intensity="sweaty">Sweaty (134 BPM)</button>
+      </div>
+
+      <div class="section-label">Tempo &amp; Audio</div>
+      <div class="sidebar-stack">
+        <div class="bpm-control" style="justify-content: space-between; width: 100%; padding: 4px 8px;">
+          <button id="btn-bpm-down" class="mini" type="button" title="Decrease BPM">-</button>
+          <span id="hud-bpm">120 BPM</span>
+          <button id="btn-bpm-up" class="mini" type="button" title="Increase BPM">+</button>
+        </div>
+        <div class="pill-row" style="margin-bottom: 0;">
+          <button id="btn-beat-mode" class="mini" type="button" style="flex: 1;">Beat: Groove</button>
+          <button id="btn-sfx-mute" class="mini" type="button" style="flex: 1;">SFX: On</button>
+        </div>
+      </div>
+
+      <div class="section-label">Accessibility &amp; Comfort</div>
+      <div class="sidebar-stack">
+        <label class="toggle-chip">
+          <input id="opt-seated" type="checkbox" />
+          <span>Seated / Low-Impact</span>
+        </label>
+        <label class="toggle-chip">
+          <input id="opt-calm" type="checkbox" />
+          <span>Calm Mode (no burst/shake)</span>
+        </label>
+        <div class="bpm-control" style="justify-content: space-between; width: 100%; padding: 4px 8px;">
+          <span style="font-size: 12px; color: var(--muted);">One-Arm:</span>
+          <div class="hud-group" style="gap: 4px;">
+            <button id="opt-arm-off" class="mini active" type="button">Both</button>
+            <button id="opt-arm-left" class="mini" type="button">L</button>
+            <button id="opt-arm-right" class="mini" type="button">R</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-label">Webcam View</div>
+      <div class="bpm-control" style="justify-content: space-between; width: 100%; padding: 4px 8px;">
+        <span style="font-size: 12px; color: var(--muted);">Dim:</span>
+        <div class="hud-group" style="gap: 4px;">
+          <button id="opt-dim-bright" class="mini" type="button">Bright</button>
+          <button id="opt-dim-balanced" class="mini active" type="button">Balanced</button>
+          <button id="opt-dim-dark" class="mini" type="button">Dark</button>
+        </div>
+      </div>
+
+      <div class="section-label">Setup</div>
+      <div class="sidebar-stack">
+        <button id="btn-sidebar-calibrate" type="button">Calibrate Reach (15s)</button>
+        <button id="btn-sidebar-home" type="button">Back to Start</button>
+      </div>
+    </aside>
+
+    <!-- Quick-Start Dock (shown over live webcam on ready stage) -->
+    <section id="ready-dock" class="ready-dock hidden">
+      <div class="ready-dock-buttons">
+        <button id="btn-quick-start" class="primary" type="button">Quick Start Round (3:00)</button>
+        <button id="btn-start-calibrate" type="button">Calibrate Reach (15s)</button>
+      </div>
+      <div class="ready-dock-hint">
+        Stand ~2 m back — test-punch any pad right now, or hit Quick Start!
+      </div>
+    </section>
+
+    <!-- Calibration Banner -->
+    <section id="cal-banner" class="cal-banner hidden" aria-live="polite">
+      <div id="cal-title" class="cal-title">Stand back until your head and hips are in frame.</div>
+      <div id="cal-sub" class="cal-sub">Hold steady for 1 second.</div>
+      <div class="progress-track">
+        <div id="cal-progress-fill" class="progress-fill"></div>
+      </div>
+      <div class="cal-actions">
+        <span style="font-size: 12px; color: var(--muted);">15-second setup • stored locally only</span>
+        <div class="hud-group">
+          <button id="btn-cal-skip" class="mini" type="button">Use Current / Next</button>
+          <button id="btn-cal-cancel" class="mini" type="button">Back</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pause / Tracking-Lost Pill -->
+    <div id="pause-pill" class="pause-pill hidden">
+      <h2 id="pause-title">Paused</h2>
+      <p id="pause-msg" style="margin: 0 0 14px; color: #cbd5e1; font-size: 14px;">
+        Step back into frame or click Resume when ready.
+      </p>
+      <div class="hud-group" style="justify-content: center;">
+        <button id="btn-resume" class="primary" type="button">Resume</button>
+        <button id="btn-end-early" type="button">Finish Round</button>
+      </div>
+    </div>
+
+    <!-- Right Debug Sidebar (Steps 1-3 A/B Harness) -->
+    <aside id="debug-drawer" class="debug-drawer hidden" aria-label="Debug Harness">
+      <h3>Debug &amp; A/B Harness</h3>
+      <div class="debug-row">
+        <span style="color: var(--muted);">Tracker:</span>
+        <button id="dbg-mode-pose" class="mini active" type="button">Pose Lite</button>
+        <button id="dbg-mode-hand" class="mini" type="button">HandLandmarker</button>
+        <button id="dbg-mode-mouse" class="mini" type="button">Mouse</button>
+      </div>
+      <div class="debug-row">
+        <span style="color: var(--muted);">Camera:</span>
+        <button id="dbg-res-720" class="mini active" type="button">1280×720</button>
+        <button id="dbg-res-480" class="mini" type="button">640×480</button>
+      </div>
+      <div class="debug-row">
+        <button id="dbg-toggle-grid" class="mini active" type="button">Grid: On</button>
+        <button id="dbg-toggle-trails" class="mini active" type="button">Trails: On</button>
+      </div>
+      <div class="debug-row">
+        <button id="dbg-toggle-freepunch" class="mini" type="button">10-Punch Free Test: Off</button>
+        <button id="dbg-reset-stats" class="mini" type="button">Reset Stats</button>
+      </div>
+      <div style="font-size: 11px; color: var(--muted); line-height: 1.4;">
+        Verify Left hand stays on LEFT (<code>nx &lt; 0.5</code>) and Right hand on RIGHT (<code>nx &gt; 0.5</code>).
+        In Mouse mode, hold <code>Shift</code> to flip active hand.
+      </div>
+    </aside>
+
+    <!-- First Window: Clean Camera Permission Prompt -->
+    <main id="landing-screen" class="overlay-screen">
+      <div class="card card-compact">
+        <h1>BPMsparring</h1>
+        <p class="pitch">
+          <strong>The wall-mounted musical boxing machine, with no machine.</strong>
+          Turn on your facing camera, stand back, and hit the six lit pads on the beat.
+        </p>
+
+        <div class="cta-col">
+          <button id="btn-allow-camera" class="primary cta-hero" type="button">
+            Allow Facing Camera to Start Game
+          </button>
+          <button id="btn-mouse-mode" class="link-btn" type="button">
+            No webcam? Try Mouse Test Mode
+          </button>
+        </div>
+
+        <div id="landing-error" class="error-banner hidden"></div>
+
+        <div class="safety-box">
+          <strong>Privacy &amp; Safety:</strong> Camera and audio never leave this browser (vision model loads from CDN and runs locally; nothing is recorded or uploaded). Clear space around you, keep soft knees, <strong>never punch toward the screen</strong>, and stop if dizzy or in pain.
+        </div>
+
+        <div class="build-stamp">
+          <span id="build-stamp-text">MVP v0.1</span>
+          <span>Live Webcam • Quick Start</span>
+        </div>
+      </div>
+    </main>
+
+    <!-- End Card -->
+    <section id="end-screen" class="overlay-screen hidden">
+      <div class="card">
+        <h1>Round Complete!</h1>
+        <p class="pitch" style="margin-bottom: 10px;">
+          Nice movement. Catch your breath and jump back in whenever you want another round.
+        </p>
+
+        <div class="stats-grid">
+          <div class="stat-tile">
+            <div id="end-hits" class="stat-val">0</div>
+            <div class="stat-lbl">Pads Hit</div>
+          </div>
+          <div class="stat-tile">
+            <div id="end-streak" class="stat-val">0</div>
+            <div class="stat-lbl">Best Streak</div>
+          </div>
+          <div class="stat-tile">
+            <div id="end-perfects" class="stat-val">0</div>
+            <div class="stat-lbl">PERFECT Hits</div>
+          </div>
+          <div class="stat-tile">
+            <div id="end-minutes" class="stat-val">3.0</div>
+            <div class="stat-lbl">Minutes Moved</div>
+          </div>
+        </div>
+
+        <div style="font-size: 13px; color: var(--muted); margin-bottom: 14px;">
+          Final Score: <strong id="end-score" style="color: #fff;">0</strong>
+        </div>
+
+        <div class="cta-row">
+          <button id="btn-play-again" class="primary" type="button">Play Again</button>
+          <button id="btn-end-recalibrate" type="button">Recalibrate</button>
+          <button id="btn-end-ready" type="button">Back to Ready</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
