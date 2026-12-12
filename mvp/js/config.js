@@ -1,4 +1,4 @@
-export const BUILD_STAMP = 'MVP v0.2 • 2026-12-12';
+export const BUILD_STAMP = 'MVP v0.2.1 • 2026-12-12';
 
 export const MEDIAPIPE_VERSION = '0.10.14';
 export const MEDIAPIPE_BUNDLE_URL =

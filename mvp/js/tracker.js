@@ -459,22 +459,23 @@ export class VisionTracker {
     const leftHip = mirror(23);
     const rightHip = mirror(24);
 
-    // Extrapolate fist center from wrist toward fingers/knuckles so big fist markers
-    // sit on the player's actual striking fist rather than back at the cuff.
-    const computeFistCenter = (wrist, elbow, index, pinky, thumb) => {
+    // Anchor strike marker directly onto the punching knuckles (index + middle MCP),
+    // never pulled back toward the wrist.
+    const computeKnucklePoint = (wrist, elbow, index, pinky, thumb) => {
       let fx = wrist.x;
       let fy = wrist.y;
-      if (index && pinky && index.visibility >= 0.35 && pinky.visibility >= 0.35) {
-        const mx = (index.x + pinky.x) * 0.5;
-        const my = (index.y + pinky.y) * 0.5;
-        fx = 0.65 * mx + 0.35 * wrist.x;
-        fy = 0.65 * my + 0.35 * wrist.y;
-      } else if (thumb && thumb.visibility >= 0.35) {
-        fx = 0.55 * thumb.x + 0.45 * wrist.x;
-        fy = 0.55 * thumb.y + 0.45 * wrist.y;
-      } else if (elbow && elbow.visibility >= 0.35) {
-        fx = wrist.x + 0.28 * (wrist.x - elbow.x);
-        fy = wrist.y + 0.28 * (wrist.y - elbow.y);
+      if (index && pinky && index.visibility >= 0.30 && pinky.visibility >= 0.30) {
+        fx = 0.70 * index.x + 0.30 * pinky.x;
+        fy = 0.70 * index.y + 0.30 * pinky.y;
+      } else if (index && index.visibility >= 0.30) {
+        fx = index.x;
+        fy = index.y;
+      } else if (thumb && thumb.visibility >= 0.30) {
+        fx = wrist.x + 1.25 * (thumb.x - wrist.x);
+        fy = wrist.y + 1.25 * (thumb.y - wrist.y);
+      } else if (elbow && elbow.visibility >= 0.30) {
+        fx = wrist.x + 0.40 * (wrist.x - elbow.x);
+        fy = wrist.y + 0.40 * (wrist.y - elbow.y);
       }
       return {
         x: Math.min(1, Math.max(0, fx)),
@@ -485,7 +486,7 @@ export class VisionTracker {
     let leftWrist = null;
     let rightWrist = null;
     if (leftWristRaw.visibility >= 0.3) {
-      const fistL = computeFistCenter(leftWristRaw, leftElbow, leftIndex, leftPinky, leftThumb);
+      const fistL = computeKnucklePoint(leftWristRaw, leftElbow, leftIndex, leftPinky, leftThumb);
       leftWrist = this.leftFilter.update(fistL.x, fistL.y, ts);
       this.lastSeen.left = { x: leftWrist.predX, y: leftWrist.predY, ms: ts };
     } else {
@@ -494,7 +495,7 @@ export class VisionTracker {
     }
 
     if (rightWristRaw.visibility >= 0.3) {
-      const fistR = computeFistCenter(rightWristRaw, rightElbow, rightIndex, rightPinky, rightThumb);
+      const fistR = computeKnucklePoint(rightWristRaw, rightElbow, rightIndex, rightPinky, rightThumb);
       rightWrist = this.rightFilter.update(fistR.x, fistR.y, ts);
       this.lastSeen.right = { x: rightWrist.predX, y: rightWrist.predY, ms: ts };
     } else {
@@ -534,6 +535,10 @@ export class VisionTracker {
         rightElbow,
         leftWristRaw,
         rightWristRaw,
+        leftIndex,
+        rightIndex,
+        leftPinky,
+        rightPinky,
         leftHip,
         rightHip,
         shoulderCenter,
@@ -562,6 +567,10 @@ export class VisionTracker {
         hasTracking: false,
         leftWrist: null,
         rightWrist: null,
+        lastSeen: {
+          left: this.lastSeen.left ? { ...this.lastSeen.left } : null,
+          right: this.lastSeen.right ? { ...this.lastSeen.right } : null,
+        },
         pose: null,
         rawHands: [],
         trails: { left: [], right: [] },
@@ -569,13 +578,16 @@ export class VisionTracker {
       return;
     }
 
-    // Knuckle landmark 9 is much more stable than fingertip 12 for fists.
+    // Power punching knuckles: midpoint of Index MCP (5) and Middle MCP (9).
     const rawHands = landmarksList.map((handLms, idx) => {
-      const knuckle = handLms[9];
+      const indexMcp = handLms[5] || handLms[9];
+      const middleMcp = handLms[9] || indexMcp;
+      const kx = (indexMcp.x + middleMcp.x) * 0.5;
+      const ky = (indexMcp.y + middleMcp.y) * 0.5;
       const hInfo = handednessList[idx] && handednessList[idx][0];
       return {
-        x: 1 - knuckle.x,
-        y: knuckle.y,
+        x: 1 - kx,
+        y: ky,
         rawLabel: hInfo ? hInfo.categoryName : 'Unknown',
         score: hInfo ? hInfo.score : 0,
         landmarks: handLms.map((p) => ({ x: 1 - p.x, y: p.y })),
@@ -595,12 +607,23 @@ export class VisionTracker {
       else rightRaw = rawHands[0];
     }
 
-    const leftWrist = leftRaw
-      ? this.leftFilter.update(leftRaw.x, leftRaw.y, ts)
-      : (this.leftFilter.reset(), (prevTrails.left = []), null);
-    const rightWrist = rightRaw
-      ? this.rightFilter.update(rightRaw.x, rightRaw.y, ts)
-      : (this.rightFilter.reset(), (prevTrails.right = []), null);
+    let leftWrist = null;
+    if (leftRaw) {
+      leftWrist = this.leftFilter.update(leftRaw.x, leftRaw.y, ts);
+      this.lastSeen.left = { x: leftWrist.predX, y: leftWrist.predY, ms: ts };
+    } else {
+      this.leftFilter.reset();
+      prevTrails.left = [];
+    }
+
+    let rightWrist = null;
+    if (rightRaw) {
+      rightWrist = this.rightFilter.update(rightRaw.x, rightRaw.y, ts);
+      this.lastSeen.right = { x: rightWrist.predX, y: rightWrist.predY, ms: ts };
+    } else {
+      this.rightFilter.reset();
+      prevTrails.right = [];
+    }
 
     this.latestFrame = {
       timestampMs: ts,
@@ -608,6 +631,10 @@ export class VisionTracker {
       hasTracking: Boolean(leftWrist || rightWrist),
       leftWrist,
       rightWrist,
+      lastSeen: {
+        left: this.lastSeen.left ? { ...this.lastSeen.left } : null,
+        right: this.lastSeen.right ? { ...this.lastSeen.right } : null,
+      },
       pose: null,
       rawHands,
       trails: prevTrails,
